@@ -1,0 +1,213 @@
+package httpapi
+
+import (
+	"reflect"
+	"testing"
+)
+
+func TestParserHandlesAllRealWorldSignalFormats(t *testing.T) {
+	settings := parserSettings{
+		threshold: 0.75,
+		mapping: map[string]string{
+			"XAUUSD": "XAUUSD",
+			"GOLD":   "XAUUSD",
+			"XAU":    "XAUUSD",
+			"EMAS":   "XAUUSD",
+		},
+	}
+
+	cases := []struct {
+		name          string
+		raw           string
+		wantAction    string
+		wantOrderType string
+		wantSymbol    string
+		wantEntry     *float64
+		wantLow       *float64
+		wantHigh      *float64
+		wantSL        *float64
+		wantTP        []float64
+	}{
+		{
+			name: "1_slash_zone_dot_tp_nbsp_sl_arabic",
+			raw: "XAUUSD Sell 3741/3746\nبيع الذهب\nTP1. 3737\nTP2. 3733\nTP3. 3729\nTP4. 3725\nTP5. 3721\nTP6. 3717\n\nSL.\u00a0\u00a0 3759\nاستخدام إدارة الأمو\n\nUse Money Management.",
+			wantAction:    "SELL",
+			wantOrderType: "AUTO",
+			wantSymbol:    "XAUUSD",
+			wantLow:       floatPtr(3741),
+			wantHigh:      floatPtr(3746),
+			wantSL:        floatPtr(3759),
+			wantTP:        []float64{3737, 3733, 3729, 3725, 3721, 3717},
+		},
+		{
+			name: "2_emoji_gold_sell_now_slash_superscript_tp_underscore_sl",
+			raw: "⭐️Gold Sell Now 3619/3623\n\nبيع الذهب الآن 3619/3623\nTP¹ 3615\nTP² 3611\nTP³ 3607\nTP⁴ 3603\nTP⁵ 3599\nTP⁶ 3595\n\nSL_ 3635",
+			wantAction:    "SELL",
+			wantOrderType: "AUTO",
+			wantSymbol:    "XAUUSD",
+			wantLow:       floatPtr(3619),
+			wantHigh:      floatPtr(3623),
+			wantSL:        floatPtr(3635),
+			wantTP:        []float64{3615, 3611, 3607, 3603, 3599, 3595},
+		},
+		{
+			name: "3_image_single_entry_emojis_tp_open_trailing_x",
+			raw: "GOLD SELL ⬇️⬇️\n\nSELL XAUUSD 3721 📊📊\n\n🌑TP1: 3716\n🌑TP2: 3711\n🌑TP3: 3706\n🌑TP4: 3701\n🌑TP5: 3696\n🌑TP6: OPEN\n🔴 SL: 3731❌",
+			wantAction:    "SELL",
+			wantOrderType: "MARKET",
+			wantSymbol:    "XAUUSD",
+			wantEntry:     floatPtr(3721),
+			wantSL:        floatPtr(3731),
+			wantTP:        []float64{3716, 3711, 3706, 3701, 3696},
+		},
+		{
+			name: "4_buy_reversed_zone_number_before_tp_stop_loss",
+			raw: "Gold\u00a0 BUY\u00a0 3699- 3696\n\n1 TP 3702\n2 TP 3705\n3 TP 3708\n4 TP 3711\n5 TP 3714\n\nStop Loss 3687",
+			wantAction:    "BUY",
+			wantOrderType: "AUTO",
+			wantSymbol:    "XAUUSD",
+			wantLow:       floatPtr(3696),
+			wantHigh:      floatPtr(3699),
+			wantSL:        floatPtr(3687),
+			wantTP:        []float64{3702, 3705, 3708, 3711, 3714},
+		},
+		{
+			name: "5_xauusd_sell_slash_4tp_dot_sl",
+			raw: "XAUUSD Sell 3717/3720\nبيع الذهب\nTP1. 3713\nTP2. 3710\nTP3. 3706\nTP4. 3667\n\nSL.\u00a0\u00a0 3731\nاستخدام إدارة الأمو\n\nUse Money Management.",
+			wantAction:    "SELL",
+			wantOrderType: "AUTO",
+			wantSymbol:    "XAUUSD",
+			wantLow:       floatPtr(3717),
+			wantHigh:      floatPtr(3720),
+			wantSL:        floatPtr(3731),
+			wantTP:        []float64{3713, 3710, 3706, 3667},
+		},
+		{
+			name: "6_emoji_gold_buy_now_reversed_slash_mixed_case_superscript",
+			raw: "😎Gold Buy Now 3632/3628\n\nاشترِ الذهب الآن 3632/3628\n\nTP¹ 3636\nTP² 3640\nTP³ 3644\nTP⁴ 3648\nTP⁵ 3652\nTp⁶ 3656\n\nSL_ 3618",
+			wantAction:    "BUY",
+			wantOrderType: "AUTO",
+			wantSymbol:    "XAUUSD",
+			wantLow:       floatPtr(3628),
+			wantHigh:      floatPtr(3632),
+			wantSL:        floatPtr(3618),
+			wantTP:        []float64{3636, 3640, 3644, 3648, 3652, 3656},
+		},
+		{
+			name: "7_gold_sell_now_dash_repeated_tp_and_tp_open",
+			raw: "Gold sell now 3647 - 3651\n\nSL: 3657\n\nTP: 3645\nTP: 3643\nTP: 3641\nTP: 3639\nTP: 3637\nTP: open",
+			wantAction:    "SELL",
+			wantOrderType: "AUTO",
+			wantSymbol:    "XAUUSD",
+			wantLow:       floatPtr(3647),
+			wantHigh:      floatPtr(3651),
+			wantSL:        floatPtr(3657),
+			wantTP:        []float64{3645, 3643, 3641, 3639, 3637},
+		},
+		{
+			name: "8_signal_prefix_word_not_mistaken_for_symbol",
+			raw: "SIGNAL BUY GOLD 3699 - 3696\n1️⃣ TP 3702\n2️⃣ TP 3708\nStop Loss 3687",
+			wantAction:    "BUY",
+			wantOrderType: "AUTO",
+			wantSymbol:    "XAUUSD",
+			wantLow:       floatPtr(3696),
+			wantHigh:      floatPtr(3699),
+			wantSL:        floatPtr(3687),
+			wantTP:        []float64{3702, 3708},
+		},
+		{
+			name: "9_arabic_only_gold_signal",
+			raw: "بيع الذهب الآن 3619/3623\nTP1 3615\nTP2 3610\nSL 3635",
+			wantAction:    "SELL",
+			wantOrderType: "AUTO",
+			wantSymbol:    "XAUUSD",
+			wantLow:       floatPtr(3619),
+			wantHigh:      floatPtr(3623),
+			wantSL:        floatPtr(3635),
+			wantTP:        []float64{3615, 3610},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if !isTelegramSignalCandidate(tc.raw, "") {
+				t.Fatalf("expected isTelegramSignalCandidate=true")
+			}
+			c := fallbackClassification(tc.raw)
+			if !parserStructuredEnough(tc.raw, c) {
+				t.Fatalf("expected parserStructuredEnough=true, got %+v", c)
+			}
+			status, symbol, _, reason := validateParserClassification(c, settings)
+			if status != "PENDING" {
+				t.Fatalf("status = %s (%s), classification = %+v", status, reason, c)
+			}
+			if c.Action == nil || *c.Action != tc.wantAction {
+				t.Fatalf("action = %v, want %s", c.Action, tc.wantAction)
+			}
+			if c.OrderType == nil || *c.OrderType != tc.wantOrderType {
+				t.Fatalf("order_type = %v, want %s", c.OrderType, tc.wantOrderType)
+			}
+			if symbol == nil || *symbol != tc.wantSymbol {
+				t.Fatalf("symbol = %v, want %s", symbol, tc.wantSymbol)
+			}
+			if !equalFloatPtr(c.Entry, tc.wantEntry) {
+				t.Fatalf("entry = %v, want %v", c.Entry, tc.wantEntry)
+			}
+			if !equalFloatPtr(c.EntryLow, tc.wantLow) || !equalFloatPtr(c.EntryHigh, tc.wantHigh) {
+				t.Fatalf("zone = [%v, %v], want [%v, %v]", c.EntryLow, c.EntryHigh, tc.wantLow, tc.wantHigh)
+			}
+			if !equalFloatPtr(c.SL, tc.wantSL) {
+				t.Fatalf("sl = %v, want %v", c.SL, tc.wantSL)
+			}
+			if !reflect.DeepEqual(c.TP, tc.wantTP) {
+				t.Fatalf("tp = %v, want %v", c.TP, tc.wantTP)
+			}
+		})
+	}
+}
+
+func TestUnmarshalGeminiClassificationHandlesOpenTargetsAndFences(t *testing.T) {
+	raw := "```json\n{\"is_signal\":true,\"type\":\"new_signal\",\"action\":\"sell\",\"order_type\":null,\"symbol\":\"XAUUSD\",\"entry\":\"3721\",\"entry_low\":null,\"entry_high\":null,\"tp\":[3716,\"3711\",\"OPEN\",null],\"sl\":\"3731\",\"confidence\":0.92,\"reason\":\"ok\"}\n```"
+	c, err := unmarshalGeminiClassification(raw)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !c.IsSignal || c.Type != "NEW_SIGNAL" || c.Action == nil || *c.Action != "SELL" {
+		t.Fatalf("unexpected classification: %+v", c)
+	}
+	if c.OrderType == nil || *c.OrderType != "MARKET" {
+		t.Fatalf("expected inferred MARKET order type, got %v", c.OrderType)
+	}
+	if !equalFloatPtr(c.Entry, floatPtr(3721)) || !equalFloatPtr(c.SL, floatPtr(3731)) {
+		t.Fatalf("unexpected entry/sl: %+v", c)
+	}
+	if !reflect.DeepEqual(c.TP, []float64{3716, 3711}) {
+		t.Fatalf("tp = %v, want [3716 3711]", c.TP)
+	}
+}
+
+func TestNonSignalsAreIgnored(t *testing.T) {
+	nonSignals := []string{
+		"TP1 hit +45 pips! Alhamdulillah",
+		"Join VIP sekarang untuk promo signal harian",
+		"Selamat pagi semuanya, bersiap sesi London",
+	}
+	for _, msg := range nonSignals {
+		if isTelegramSignalCandidate(msg, "") {
+			c := fallbackClassification(msg)
+			if c.IsSignal {
+				t.Fatalf("expected non-signal for %q, got %+v", msg, c)
+			}
+		}
+	}
+}
+
+func equalFloatPtr(a, b *float64) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return *a == *b
+}
