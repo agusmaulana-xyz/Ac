@@ -105,6 +105,31 @@ func historicalSymbol(accountDir string) string {
 	return other
 }
 
+func isHeaderNoiseSymbol(token string) bool {
+	upper := strings.ToUpper(strings.Trim(token, "."))
+	switch upper {
+	case "COPYRIGHT", "METAQUOTES", "SOFTWARE", "CORP", "LTD", "INC", "LIMITED",
+		"SYMBOLS", "SYMBOL", "SELECTED", "HISTORY", "TICKS", "FOREX", "METALS",
+		"CRYPTO", "INDICES", "SHARES", "ENERGIES", "COMMODITIES", "STOCKS",
+		"FUTURES", "BONDS", "CFDS", "MAJOR", "MAJORS", "MINORS", "EXOTICS",
+		"DEFAULT", "CUSTOM", "MARKET", "WATCH", "TERMINAL", "BROKER", "SERVER",
+		"DEMO", "LIVE", "REAL", "STANDARD", "MICRO", "CENT", "PRO", "ZERO":
+		return true
+	}
+	// Reject year ranges like "2000-2026" or pure numbers/punctuation.
+	hasLetter := false
+	for _, r := range upper {
+		if r >= 'A' && r <= 'Z' {
+			hasLetter = true
+			break
+		}
+	}
+	if !hasLetter {
+		return true
+	}
+	return false
+}
+
 func symbolNames(data []byte) (gold, other string) {
 	if len(data) < 6 {
 		return "", ""
@@ -115,13 +140,14 @@ func symbolNames(data []byte) (gold, other string) {
 	}
 	preferred := ""
 	for _, token := range symbolTokenPattern.FindAllString(string(utf16.Decode(units)), -1) {
-		if forbiddenStartupSymbol(token) {
+		if forbiddenStartupSymbol(token) || isHeaderNoiseSymbol(token) {
 			continue
 		}
 		if !symbolTokenPattern.MatchString(token) || symbolTokenPattern.FindString(token) != token {
 			continue
 		}
-		if strings.HasPrefix(strings.ToUpper(token), "XAUUSD") {
+		upper := strings.ToUpper(token)
+		if strings.HasPrefix(upper, "XAUUSD") || upper == "GOLD" || strings.HasPrefix(upper, "GOLD.") || strings.HasPrefix(upper, "GOLD_") {
 			if gold == "" || len(token) < len(gold) {
 				gold = token
 			}
@@ -129,7 +155,7 @@ func symbolNames(data []byte) (gold, other string) {
 			if preferred == "" {
 				preferred = token
 			}
-		} else if other == "" {
+		} else if other == "" && len(token) <= 14 {
 			other = token
 		}
 	}
