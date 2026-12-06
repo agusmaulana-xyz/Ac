@@ -35,6 +35,10 @@ type probeStatus struct {
 
 func (w *worker) validateLogin(check loginCheck) (bool, string) {
 	valid, message := w.probeLogin(check)
+	if !valid && message == "Terminal MT5 berhenti sebelum login selesai." {
+		// Retry once if MT5 exited cleanly during first-time initialization.
+		valid, message = w.probeLogin(check)
+	}
 	return valid, limitRunes(message, 240)
 }
 
@@ -187,12 +191,12 @@ func (w *worker) probeLogin(check loginCheck) (bool, string) {
 		return false, "Worker tidak dapat menulis konfigurasi startup terminal MT5."
 	}
 	// File ini berisi password; hapus secepat mungkin setelah terminal membacanya.
-	removeINI := time.AfterFunc(20*time.Second, func() { _ = os.Remove(iniPath) })
+	removeINI := time.AfterFunc(30*time.Second, func() { _ = os.Remove(iniPath) })
 	defer removeINI.Stop()
 	defer os.Remove(iniPath)
 
 	offsets := logOffsets(accountDir)
-	cmd := exec.Command(terminal, "/portable", "/config:"+iniPath)
+	cmd := exec.Command(terminal, "/portable", "/skipupdate", "/config:"+iniPath)
 	cmd.Dir = accountDir
 	cmd.Env = w.cleanEnvironment(false)
 	prepareChild(cmd)
@@ -313,6 +317,7 @@ func stripUnusedMQL5Examples(accountDir string) {
 		filepath.Join("MQL5", "Scripts"),
 		filepath.Join("MQL5", "Indicators"),
 		filepath.Join("MQL5", "Services"),
+		filepath.Join("MQL5", "Libraries"),
 		filepath.Join("MQL5", "Experts", "Examples"),
 		filepath.Join("MQL5", "Experts", "Advisors"),
 		filepath.Join("MQL5", "Experts", "Free Robots"),

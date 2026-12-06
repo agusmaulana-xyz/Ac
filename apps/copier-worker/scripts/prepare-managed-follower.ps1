@@ -173,7 +173,7 @@ if (-not (Test-Path -LiteralPath $TerminalTemplateDir -PathType Container)) {
         (Join-Path $sourceTerminalDir 'MQL5\Logs'), (Join-Path $sourceTerminalDir 'MQL5\Files'),
         (Join-Path $sourceTerminalDir 'MQL5\Tester'), (Join-Path $sourceTerminalDir 'MQL5\Shared Projects'),
         (Join-Path $sourceTerminalDir 'MQL5\Scripts'), (Join-Path $sourceTerminalDir 'MQL5\Indicators'),
-        (Join-Path $sourceTerminalDir 'MQL5\Services')
+        (Join-Path $sourceTerminalDir 'MQL5\Services'), (Join-Path $sourceTerminalDir 'MQL5\Libraries')
     )
     $copyOutput = & robocopy.exe $sourceTerminalDir $TerminalTemplateDir /E /R:2 /W:1 /XD $excluded /NFL /NDL /NJH /NJS /NP 2>&1
     if ($LASTEXITCODE -ge 8) { throw "Salin folder program MT5 gagal (robocopy exit $LASTEXITCODE): $($copyOutput -join "`n")" }
@@ -206,7 +206,7 @@ $eaFiles = @(
 
 $templateExperts = Join-Path $TerminalTemplateDir 'MQL5\Experts'
 Remove-Item -LiteralPath $templateExperts -Recurse -Force -ErrorAction SilentlyContinue
-foreach ($unusedDir in @('MQL5\Scripts', 'MQL5\Indicators', 'MQL5\Services')) {
+foreach ($unusedDir in @('MQL5\Scripts', 'MQL5\Indicators', 'MQL5\Services', 'MQL5\Libraries')) {
     Remove-Item -LiteralPath (Join-Path $TerminalTemplateDir $unusedDir) -Recurse -Force -ErrorAction SilentlyContinue
 }
 New-Item -ItemType Directory -Path $templateExperts -Force | Out-Null

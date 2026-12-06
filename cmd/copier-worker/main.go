@@ -457,7 +457,7 @@ func (w *worker) launch(j job, now time.Time, reporter bool) error {
 		w.feed.Unregister(j.AccountID)
 		return err
 	}
-	cmd := exec.Command(filepath.Join(w.cfg.runtimeDir, "terminals", terminalDirName(j.AccountID, reporter), "terminal64.exe"), "/portable", "/config:"+configPath)
+	cmd := exec.Command(filepath.Join(w.cfg.runtimeDir, "terminals", terminalDirName(j.AccountID, reporter), "terminal64.exe"), "/portable", "/skipupdate", "/config:"+configPath)
 	cmd.Dir = filepath.Dir(cmd.Path)
 	cmd.Env = w.cleanEnvironment(false)
 	prepareChild(cmd)
@@ -673,6 +673,11 @@ func (w *worker) syncOnce() error {
 	for id := range w.children {
 		if _, ok := desired[id]; !ok {
 			w.stopChild(id, true)
+		}
+	}
+	for id := range w.reporters {
+		if _, ok := desired[id]; !ok {
+			w.stopReporter(id)
 		}
 	}
 	managed := make(map[int64]struct{}, len(response.ManagedIDs))

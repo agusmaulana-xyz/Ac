@@ -365,7 +365,7 @@ func brokerCatalogSymbol(accountDir string) string {
 }
 
 func execTerminal(terminal, dir, iniPath string, env []string) (*exec.Cmd, <-chan struct{}) {
-	cmd := exec.Command(terminal, "/portable", "/config:"+iniPath)
+	cmd := exec.Command(terminal, "/portable", "/skipupdate", "/config:"+iniPath)
 	cmd.Dir = dir
 	cmd.Env = env
 	prepareChild(cmd)
