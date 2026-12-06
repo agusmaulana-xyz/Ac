@@ -111,16 +111,16 @@ func marketWatchSymbol(accountDir string, login int64) string {
 	if symbol := exportedBrokerSymbol(accountDir); symbol != "" {
 		return symbol
 	}
-	if symbol := selectedSymbol(accountDir, login); symbol != "" {
+	if symbol := profileChartSymbol(accountDir); symbol != "" {
 		return symbol
 	}
 	if symbol := historicalSymbol(accountDir); symbol != "" {
 		return symbol
 	}
-	if symbol := brokerCatalogSymbol(accountDir); symbol != "" {
+	if symbol := selectedSymbol(accountDir, login); symbol != "" {
 		return symbol
 	}
-	if symbol := profileChartSymbol(accountDir); symbol != "" {
+	if symbol := brokerCatalogSymbol(accountDir); symbol != "" {
 		return symbol
 	}
 	return other
@@ -158,33 +158,39 @@ func exportedBrokerSymbol(accountDir string) string {
 }
 
 func profileChartSymbol(accountDir string) string {
-	files, _ := filepath.Glob(filepath.Join(accountDir, "profiles", "charts", "*", "*.chr"))
+	patterns := []string{
+		filepath.Join(accountDir, "MQL5", "Profiles", "Charts", "*", "*.chr"),
+		filepath.Join(accountDir, "profiles", "charts", "*", "*.chr"),
+	}
 	var gold, preferred, other string
-	for _, file := range files {
-		data, err := os.ReadFile(file)
-		if err != nil {
-			continue
-		}
-		text := decodePossibleUTF16(data)
-		for _, line := range strings.Split(text, "\n") {
-			line = strings.TrimSpace(strings.TrimRight(line, "\r"))
-			if !strings.HasPrefix(strings.ToLower(line), "symbol=") {
+	for _, pattern := range patterns {
+		files, _ := filepath.Glob(pattern)
+		for _, file := range files {
+			data, err := os.ReadFile(file)
+			if err != nil {
 				continue
 			}
-			sym := strings.TrimSpace(line[len("symbol="):])
-			if sym == "" || forbiddenStartupSymbol(sym) || isHeaderNoiseSymbol(sym) {
-				continue
-			}
-			if isGoldSymbolName(sym) {
-				if gold == "" || len(sym) < len(gold) {
-					gold = sym
+			text := decodePossibleUTF16(data)
+			for _, line := range strings.Split(text, "\n") {
+				line = strings.TrimSpace(strings.TrimRight(line, "\r"))
+				if !strings.HasPrefix(strings.ToLower(line), "symbol=") {
+					continue
 				}
-			} else if isCommonStartupSymbol(sym) {
-				if preferred == "" {
-					preferred = sym
+				sym := strings.TrimSpace(line[len("symbol="):])
+				if sym == "" || forbiddenStartupSymbol(sym) || isHeaderNoiseSymbol(sym) {
+					continue
 				}
-			} else if other == "" {
-				other = sym
+				if isGoldSymbolName(sym) {
+					if gold == "" || len(sym) < len(gold) {
+						gold = sym
+					}
+				} else if isCommonStartupSymbol(sym) {
+					if preferred == "" {
+						preferred = sym
+					}
+				} else if other == "" {
+					other = sym
+				}
 			}
 		}
 	}
@@ -291,22 +297,23 @@ func symbolNames(data []byte) (gold, other string) {
 	preferred := ""
 	considerText := func(text string) {
 		for _, token := range symbolTokenPattern.FindAllString(text, -1) {
-			if forbiddenStartupSymbol(token) || isHeaderNoiseSymbol(token) {
+			if len(token) > 16 || forbiddenStartupSymbol(token) || isHeaderNoiseSymbol(token) {
 				continue
 			}
 			if !symbolTokenPattern.MatchString(token) || symbolTokenPattern.FindString(token) != token {
 				continue
 			}
+			// Binary .dat files contain random 3-byte ASCII runs (e.g. "GaH") in
+			// headers/compressed structs; only accept known instrument prefixes
+			// (with any broker prefix/suffix) from raw binary scans.
 			if isGoldSymbolName(token) {
 				if gold == "" || len(token) < len(gold) {
 					gold = token
 				}
 			} else if isCommonStartupSymbol(token) {
-				if preferred == "" {
+				if preferred == "" || len(token) < len(preferred) {
 					preferred = token
 				}
-			} else if other == "" && len(token) <= 14 {
-				other = token
 			}
 		}
 	}
@@ -332,10 +339,7 @@ func symbolNames(data []byte) (gold, other string) {
 		}
 	}
 	considerText(asciiBuf.String())
-	if preferred != "" {
-		return gold, preferred
-	}
-	return gold, other
+	return gold, preferred
 }
 
 func isCommonStartupSymbol(symbol string) bool {

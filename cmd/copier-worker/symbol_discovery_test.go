@@ -125,3 +125,31 @@ func TestPruneProbeBasesAndHasLoginSymbolData(t *testing.T) {
 		t.Fatal("expected all bases dirs to be pruned on clearAll=true")
 	}
 }
+
+func TestBinaryNoiseRejectedAndMQL5ChartProfilePreferred(t *testing.T) {
+	// Binary .dat containing random 3-byte ASCII garbage like "GaH" must never be returned.
+	gold, other := symbolNames([]byte{0x00, 0x01, 'G', 'a', 'H', 0x00, 0xFF, 'x', 'Y', 'z', 0x00})
+	if gold != "" || other != "" {
+		t.Fatalf("binary noise must be ignored, got gold=%q other=%q", gold, other)
+	}
+
+	// MT5 saves default charts in MQL5\Profiles\Charts\Default\*.chr.
+	dir := t.TempDir()
+	symDir := filepath.Join(dir, "bases", "Headway-Demo", "symbols")
+	chrDir := filepath.Join(dir, "MQL5", "Profiles", "Charts", "Default")
+	if err := os.MkdirAll(symDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(chrDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(symDir, "selected-6632599.dat"), []byte("\x00\x01GaH\x00\x02zPq\x00"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(chrDir, "chart01.chr"), append([]byte{0xFF, 0xFE}, encodeUTF16LE("<chart>\r\nsymbol=EURUSD.hw\r\n</chart>\r\n")...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := marketWatchSymbol(dir, 6632599); got != "EURUSD.hw" {
+		t.Fatalf("marketWatchSymbol got %q, want EURUSD.hw", got)
+	}
+}
