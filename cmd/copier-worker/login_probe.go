@@ -64,6 +64,7 @@ func (w *worker) probeLogin(check loginCheck) (bool, string) {
 	if _, err := os.Stat(terminal); err != nil {
 		return false, "Terminal follower tidak tersedia pada server."
 	}
+	stripUnusedMQL5Examples(accountDir)
 	if err := ensureNativeBrokerServers(accountDir, w.cfg.templateDir, w.cfg.masterTerminalPath, server); err != nil {
 		return false, "Daftar server broker MT5 tidak tersedia. Pastikan terminal MT5 worker sudah memuat perusahaan/server broker ini, lalu coba lagi."
 	}
@@ -299,6 +300,20 @@ func ensureNativeBrokerServers(accountDir, templateDir, masterTerminalPath, serv
 func dirExists(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.IsDir()
+}
+
+// stripUnusedMQL5Examples removes MT5's built-in MQL5\*\Examples folders from a
+// follower terminal so terminal64.exe does not spend 2-5 minutes auto-compiling
+// 100+ sample scripts/indicators before running MT5LoginProbe.
+func stripUnusedMQL5Examples(accountDir string) {
+	for _, rel := range []string{
+		filepath.Join("MQL5", "Scripts", "Examples"),
+		filepath.Join("MQL5", "Indicators", "Examples"),
+		filepath.Join("MQL5", "Services", "Examples"),
+		filepath.Join("MQL5", "Experts", "Examples"),
+	} {
+		_ = os.RemoveAll(filepath.Join(accountDir, rel))
+	}
 }
 
 // terminalCatalogWithServer returns the newest servers.dat of a terminal on this

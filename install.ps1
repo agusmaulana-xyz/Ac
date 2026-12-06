@@ -466,7 +466,15 @@ if($RepairCloudflare -or $RepairWeb -or $RepairCoreApi){
     $selected+='AlgentraTunnel'
   }
   Start-AlgentraServices $selected
-  if($RepairCoreApi){$null=Invoke-RestMethod 'http://127.0.0.1:8000/ready' -TimeoutSec 45;Install-ManagedWorkerTask;Write-Host 'Core API dan copier worker berhasil dibangun ulang dari source dan siap.'}
+  if($RepairCoreApi){
+    $readyOk=$false
+    for($i=0;$i -lt 15;$i++){
+      try{$null=Invoke-RestMethod 'http://127.0.0.1:8000/ready' -TimeoutSec 5;$readyOk=$true;break}catch{Start-Sleep -Seconds 2}
+    }
+    if(-not $readyOk){$null=Invoke-RestMethod 'http://127.0.0.1:8000/ready' -TimeoutSec 15}
+    Install-ManagedWorkerTask
+    Write-Host 'Core API dan copier worker berhasil dibangun ulang dari source dan siap.'
+  }
   if($RepairWeb){Write-Host 'Web berhasil dibangun ulang, dipasang, dan siap.'}
   if($RepairCloudflare){
     $publicCheck=Test-PublicDomain $v.PUBLIC_DOMAIN
