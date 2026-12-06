@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiRequest } from "../lib/api";
 
-type EAInput = { name: string; type: string; default: string; comment: string };
+type EAInputOption = { value: string; label: string };
+type EAInput = { name: string; type: string; default: string; comment: string; options?: EAInputOption[] };
 type ParamsResponse = {
   custom_ea_name: string;
   inputs: EAInput[];
@@ -11,6 +12,14 @@ type ParamsResponse = {
   free_form: boolean;
   paused: boolean;
 };
+
+const INT_TYPES = new Set(["int", "uint", "long", "ulong", "short", "ushort", "char", "uchar"]);
+const FLOAT_TYPES = new Set(["double", "float"]);
+
+function optionLabelFor(options: EAInputOption[], value: string): string {
+  const found = options.find((opt) => opt.value === value);
+  return found ? found.label : value;
+}
 
 type Row = { name: string; value: string };
 
@@ -158,20 +167,51 @@ export function CustomEAParamsPanel({ accountId }: { accountId: string }) {
       </p>
       {data && !data.free_form && (
         <div className="ea-params__grid">
-          {data.inputs.map((input) => (
-            <label key={input.name} className="ea-params__field">
-              <span className="ea-params__name">
-                {input.name}
-                <small>{input.type}{input.comment ? ` · ${input.comment}` : ""}</small>
-              </span>
-              <input
-                value={values[input.name] ?? ""}
-                placeholder={input.default}
-                maxLength={256}
-                onChange={(event) => { const value = event.currentTarget.value; setValues((current) => ({ ...current, [input.name]: value })); }}
-              />
-            </label>
-          ))}
+          {data.inputs.map((input) => {
+            const currentValue = values[input.name] ?? "";
+            const hasOptions = Array.isArray(input.options) && input.options.length > 0;
+            const lowerType = input.type.toLowerCase();
+            const isInt = INT_TYPES.has(lowerType);
+            const isFloat = FLOAT_TYPES.has(lowerType);
+            return (
+              <label key={input.name} className="ea-params__field">
+                <span className="ea-params__name">
+                  {input.comment || input.name}
+                  <small>{input.comment ? `${input.name} · ` : ""}{input.type}</small>
+                </span>
+                {hasOptions ? (
+                  <select
+                    value={currentValue}
+                    onChange={(event) => {
+                      const value = event.currentTarget.value;
+                      setValues((current) => ({ ...current, [input.name]: value }));
+                    }}
+                  >
+                    <option value="">
+                      Default{input.default !== "" ? ` (${optionLabelFor(input.options!, input.default)})` : ""}
+                    </option>
+                    {input.options!.map((opt) => (
+                      <option key={`${input.name}-${opt.value}-${opt.label}`} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type={isInt || isFloat ? "number" : "text"}
+                    step={isInt ? "1" : isFloat ? "any" : undefined}
+                    value={currentValue}
+                    placeholder={input.default}
+                    maxLength={256}
+                    onChange={(event) => {
+                      const value = event.currentTarget.value;
+                      setValues((current) => ({ ...current, [input.name]: value }));
+                    }}
+                  />
+                )}
+              </label>
+            );
+          })}
         </div>
       )}
       {data?.free_form && (

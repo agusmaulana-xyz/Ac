@@ -1564,7 +1564,7 @@
 .ea-params__field { display: grid; gap: 5px; min-width: 0; }
 .ea-params__name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; color: var(--ink); font-size: 12px; font-weight: 700; overflow-wrap: anywhere; }
 .ea-params__name small { color: var(--muted); font-size: 11px; font-weight: 500; }
-.ea-params__field input, .ea-params__row input { width: 100%; max-width: none; min-height: 40px; margin: 0; font-size: 14px; }
+.ea-params__field input, .ea-params__field select, .ea-params__row input { width: 100%; max-width: none; min-height: 40px; margin: 0; font-size: 14px; }
 .ea-params__manual { display: grid; gap: 10px; }
 .ea-params__fallback { display: grid; gap: 10px; }
 .ea-params__fallback summary { width: fit-content; color: var(--muted); font-size: 12px; cursor: pointer; }

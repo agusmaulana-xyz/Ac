@@ -18,3 +18,36 @@ func TestParseMQ5InputsAndValidation(t *testing.T) {
 		t.Fatal("free-form parameter rejected for compiled EA")
 	}
 }
+
+func TestParseMQ5EnumAndBoolOptions(t *testing.T) {
+	source := []byte(`
+enum ENUM_MODE_ENTRY {
+   MODE_A = 0, // Pilihan A (Konservatif)
+   MODE_B = 1, // Pilihan B (Agresif)
+   MODE_C      // Pilihan C
+};
+input ENUM_MODE_ENTRY InpMode = MODE_B; // Mode Entry
+input bool InpTrailing = true; // Aktifkan Trailing
+input ENUM_TIMEFRAMES InpTF = PERIOD_M15; // Timeframe
+`)
+	inputs := parseMQ5Inputs(source)
+	if len(inputs) != 3 {
+		t.Fatalf("expected 3 inputs, got %d: %+v", len(inputs), inputs)
+	}
+	mode := inputs[0]
+	if mode.Default != "1" || len(mode.Options) != 3 {
+		t.Fatalf("unexpected enum input: %+v", mode)
+	}
+	if mode.Options[0].Value != "0" || mode.Options[0].Label != "Pilihan A (Konservatif)" {
+		t.Fatalf("unexpected option[0]: %+v", mode.Options[0])
+	}
+	if mode.Options[2].Value != "2" || mode.Options[2].Label != "Pilihan C" {
+		t.Fatalf("unexpected option[2]: %+v", mode.Options[2])
+	}
+	if inputs[1].Default != "true" || len(inputs[1].Options) != 2 {
+		t.Fatalf("unexpected bool input: %+v", inputs[1])
+	}
+	if inputs[2].Default != "15" || len(inputs[2].Options) < 10 {
+		t.Fatalf("unexpected timeframe input: %+v", inputs[2])
+	}
+}

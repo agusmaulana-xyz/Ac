@@ -17,25 +17,161 @@ const (
 	maxCustomEAParamValue = 256
 )
 
+type customEAInputOption struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+}
+
 // customEAInput describes one tunable `input` declared by an uploaded .mq5.
 type customEAInput struct {
-	Name    string `json:"name"`
-	Type    string `json:"type"`
-	Default string `json:"default"`
-	Comment string `json:"comment"`
+	Name    string                `json:"name"`
+	Type    string                `json:"type"`
+	Default string                `json:"default"`
+	Comment string                `json:"comment"`
+	Options []customEAInputOption `json:"options,omitempty"`
 }
 
 var (
 	inputDeclaration = regexp.MustCompile(`^\s*(?:input|sinput)\s+([A-Za-z_][A-Za-z0-9_]*)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:=\s*(.*?))?\s*;\s*(?://\s*(.*))?$`)
+	enumBlockPattern = regexp.MustCompile(`(?s)\benum\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{([^}]*)\}\s*;`)
+	enumEntryPattern = regexp.MustCompile(`^\s*([A-Za-z_][A-Za-z0-9_]*)(?:\s*=\s*([+-]?\d+))?\s*,?\s*(?://\s*(.*))?$`)
 	paramNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
 )
 
-// parseMQ5Inputs lists the input variables of an .mq5 source. Compiled .ex5
-// files cannot be inspected, so they yield no inputs.
+func builtinMQL5Enum(typeName string) ([]customEAInputOption, map[string]string) {
+	switch typeName {
+	case "bool":
+		opts := []customEAInputOption{
+			{Value: "true", Label: "true"},
+			{Value: "false", Label: "false"},
+		}
+		return opts, map[string]string{"true": "true", "false": "false", "1": "true", "0": "false"}
+	case "ENUM_TIMEFRAMES":
+		entries := [][2]string{
+			{"PERIOD_CURRENT", "0"}, {"PERIOD_M1", "1"}, {"PERIOD_M2", "2"}, {"PERIOD_M3", "3"},
+			{"PERIOD_M4", "4"}, {"PERIOD_M5", "5"}, {"PERIOD_M6", "6"}, {"PERIOD_M10", "10"},
+			{"PERIOD_M12", "12"}, {"PERIOD_M15", "15"}, {"PERIOD_M20", "20"}, {"PERIOD_M30", "30"},
+			{"PERIOD_H1", "16385"}, {"PERIOD_H2", "16386"}, {"PERIOD_H3", "16387"}, {"PERIOD_H4", "16388"},
+			{"PERIOD_H6", "16390"}, {"PERIOD_H8", "16392"}, {"PERIOD_H12", "16396"},
+			{"PERIOD_D1", "16408"}, {"PERIOD_W1", "32769"}, {"PERIOD_MN1", "49153"},
+		}
+		opts := make([]customEAInputOption, 0, len(entries))
+		byName := make(map[string]string, len(entries))
+		for _, e := range entries {
+			label := strings.TrimPrefix(e[0], "PERIOD_")
+			if label == "CURRENT" {
+				label = "Current"
+			}
+			opts = append(opts, customEAInputOption{Value: e[1], Label: label})
+			byName[e[0]] = e[1]
+		}
+		return opts, byName
+	case "ENUM_APPLIED_PRICE":
+		entries := [][3]string{
+			{"PRICE_CLOSE", "1", "Close price"},
+			{"PRICE_OPEN", "2", "Open price"},
+			{"PRICE_HIGH", "3", "High price"},
+			{"PRICE_LOW", "4", "Low price"},
+			{"PRICE_MEDIAN", "5", "Median price (HL/2)"},
+			{"PRICE_TYPICAL", "6", "Typical price (HLC/3)"},
+			{"PRICE_WEIGHTED", "7", "Weighted price (HLCC/4)"},
+		}
+		opts := make([]customEAInputOption, 0, len(entries))
+		byName := make(map[string]string, len(entries))
+		for _, e := range entries {
+			opts = append(opts, customEAInputOption{Value: e[1], Label: e[2]})
+			byName[e[0]] = e[1]
+		}
+		return opts, byName
+	case "ENUM_MA_METHOD":
+		entries := [][3]string{
+			{"MODE_SMA", "0", "Simple (SMA)"},
+			{"MODE_EMA", "1", "Exponential (EMA)"},
+			{"MODE_SMMA", "2", "Smoothed (SMMA)"},
+			{"MODE_LWMA", "3", "Linear Weighted (LWMA)"},
+		}
+		opts := make([]customEAInputOption, 0, len(entries))
+		byName := make(map[string]string, len(entries))
+		for _, e := range entries {
+			opts = append(opts, customEAInputOption{Value: e[1], Label: e[2]})
+			byName[e[0]] = e[1]
+		}
+		return opts, byName
+	default:
+		return nil, nil
+	}
+}
+
+func parseMQ5Enums(text string) (map[string][]customEAInputOption, map[string]map[string]string) {
+	optionsByEnum := make(map[string][]customEAInputOption)
+	identToValByEnum := make(map[string]map[string]string)
+	for _, block := range enumBlockPattern.FindAllStringSubmatch(text, -1) {
+		enumName := block[1]
+		body := block[2]
+		opts := make([]customEAInputOption, 0)
+		byIdent := make(map[string]string)
+		nextVal := 0
+		for _, rawLine := range strings.Split(body, "\n") {
+			line := strings.TrimSpace(strings.TrimRight(rawLine, "\r"))
+			if line == "" || strings.HasPrefix(line, "//") || strings.HasPrefix(line, "/*") {
+				continue
+			}
+			// Handle multiple entries on a single line without inline comments (e.g. "A=0, B=1").
+			if !strings.Contains(line, "//") && strings.Contains(line, ",") {
+				for _, part := range strings.Split(line, ",") {
+					part = strings.TrimSpace(part)
+					if part == "" {
+						continue
+					}
+					if m := enumEntryPattern.FindStringSubmatch(part); m != nil {
+						ident := m[1]
+						if m[2] != "" {
+							if parsed, err := strconv.Atoi(m[2]); err == nil {
+								nextVal = parsed
+							}
+						}
+						valStr := strconv.Itoa(nextVal)
+						opts = append(opts, customEAInputOption{Value: valStr, Label: ident})
+						byIdent[ident] = valStr
+						nextVal++
+					}
+				}
+				continue
+			}
+			m := enumEntryPattern.FindStringSubmatch(line)
+			if m == nil {
+				continue
+			}
+			ident := m[1]
+			if m[2] != "" {
+				if parsed, err := strconv.Atoi(m[2]); err == nil {
+					nextVal = parsed
+				}
+			}
+			valStr := strconv.Itoa(nextVal)
+			label := strings.TrimSpace(m[3])
+			if label == "" {
+				label = ident
+			}
+			opts = append(opts, customEAInputOption{Value: valStr, Label: label})
+			byIdent[ident] = valStr
+			nextVal++
+		}
+		if len(opts) > 0 {
+			optionsByEnum[enumName] = opts
+			identToValByEnum[enumName] = byIdent
+		}
+	}
+	return optionsByEnum, identToValByEnum
+}
+
+// parseMQ5Inputs lists the input variables of an .mq5 source, including enum
+// options and bool choices so the web UI renders MT5-accurate dropdowns.
 func parseMQ5Inputs(source []byte) []customEAInput {
 	text := string(source)
 	// UTF-16 sources (MetaEditor default on Windows) contain NUL bytes.
 	text = strings.ReplaceAll(strings.TrimPrefix(text, "\ufeff"), "\x00", "")
+	enumOptions, enumIdents := parseMQ5Enums(text)
 	inputs := make([]customEAInput, 0)
 	seen := map[string]struct{}{}
 	for _, line := range strings.Split(text, "\n") {
@@ -43,6 +179,7 @@ func parseMQ5Inputs(source []byte) []customEAInput {
 		if match == nil {
 			continue
 		}
+		typeName := match[1]
 		name := match[2]
 		if _, duplicate := seen[name]; duplicate || len(inputs) >= maxCustomEAParams {
 			continue
@@ -52,7 +189,27 @@ func parseMQ5Inputs(source []byte) []customEAInput {
 		if len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"' {
 			value = value[1 : len(value)-1]
 		}
-		inputs = append(inputs, customEAInput{Name: name, Type: match[1], Default: value, Comment: strings.TrimSpace(match[4])})
+		var opts []customEAInputOption
+		var byIdent map[string]string
+		if customOpts, ok := enumOptions[typeName]; ok {
+			opts = customOpts
+			byIdent = enumIdents[typeName]
+		} else if builtOpts, builtIdents := builtinMQL5Enum(typeName); len(builtOpts) > 0 {
+			opts = builtOpts
+			byIdent = builtIdents
+		}
+		if byIdent != nil && value != "" {
+			if mapped, ok := byIdent[value]; ok {
+				value = mapped
+			}
+		}
+		inputs = append(inputs, customEAInput{
+			Name:    name,
+			Type:    typeName,
+			Default: value,
+			Comment: strings.TrimSpace(match[4]),
+			Options: opts,
+		})
 	}
 	return inputs
 }
@@ -128,15 +285,25 @@ func (api clientMT5API) customEAParams(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var name, rawInputs, rawParams sql.NullString
+	var eaData []byte
 	var paused bool
-	err = api.pool.QueryRow(ctx, `SELECT custom_ea_name,custom_ea_inputs,custom_ea_params,custom_ea_paused FROM mt5_accounts WHERE id=$1 AND owner_id=$2 AND ea_mode='CUSTOM'`, accountID, ownerID).Scan(&name, &rawInputs, &rawParams, &paused)
+	err = api.pool.QueryRow(ctx, `SELECT custom_ea_name,custom_ea_data,custom_ea_inputs,custom_ea_params,custom_ea_paused FROM mt5_accounts WHERE id=$1 AND owner_id=$2 AND ea_mode='CUSTOM'`, accountID, ownerID).Scan(&name, &eaData, &rawInputs, &rawParams, &paused)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "EA kustom belum dipasang pada akun ini")
 		return
 	}
 	inputs := []customEAInput{}
-	if rawInputs.Valid && rawInputs.String != "" {
+	if strings.HasSuffix(strings.ToLower(strings.TrimSpace(name.String)), ".mq5") && len(eaData) > 0 {
+		inputs = parseMQ5Inputs(eaData)
+	} else if rawInputs.Valid && rawInputs.String != "" {
 		_ = json.Unmarshal([]byte(rawInputs.String), &inputs)
+		for i := range inputs {
+			if len(inputs[i].Options) == 0 {
+				if builtOpts, _ := builtinMQL5Enum(inputs[i].Type); len(builtOpts) > 0 {
+					inputs[i].Options = builtOpts
+				}
+			}
+		}
 	}
 	params := decodeStoredParams(rawParams)
 
