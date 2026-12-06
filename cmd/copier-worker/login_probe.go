@@ -446,7 +446,47 @@ func (w *worker) validateProbeResult(status probeStatus, login int64, expectedSe
 			return false, "Login broker berhasil, tetapi simbol gold akun tidak dapat disimpan untuk copier."
 		}
 	}
+	if status.Valid {
+		w.syncAccountBrokerSymbols(accountID)
+	}
 	return status.Valid, status.Message
+}
+
+func readBrokerSymbolsFile(accountDir string) []string {
+	path := filepath.Join(accountDir, "MQL5", "Files", "algentra-broker-symbols.txt")
+	raw, err := os.ReadFile(path)
+	if err != nil || len(raw) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	out := make([]string, 0, 128)
+	for _, line := range strings.Split(string(raw), "\n") {
+		sym := strings.TrimSpace(strings.TrimRight(line, "\r"))
+		if sym == "" || len(sym) > 64 || forbiddenStartupSymbol(sym) || strings.ContainsAny(sym, "\x00,=") {
+			continue
+		}
+		upper := strings.ToUpper(sym)
+		if _, dup := seen[upper]; dup {
+			continue
+		}
+		seen[upper] = struct{}{}
+		out = append(out, sym)
+	}
+	return out
+}
+
+func (w *worker) syncAccountBrokerSymbols(accountID int64) {
+	if accountID <= 0 {
+		return
+	}
+	accountDir := filepath.Join(w.cfg.runtimeDir, "terminals", fmt.Sprint(accountID))
+	symbols := readBrokerSymbolsFile(accountDir)
+	if len(symbols) == 0 {
+		return
+	}
+	_ = w.request(fmt.Sprintf("/api/mt5/copier/accounts/%d/symbols", accountID), map[string]any{
+		"symbols": symbols,
+	}, nil)
 }
 
 func readProbeStatus(path string) (probeStatus, bool) {

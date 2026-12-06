@@ -246,6 +246,8 @@ CREATE TABLE IF NOT EXISTS mt5_accounts (
     custom_ea_inputs TEXT,
     custom_ea_params TEXT,
     custom_ea_paused INTEGER NOT NULL DEFAULT 0,
+    custom_ea_symbol VARCHAR(64),
+    broker_symbols TEXT,
     FOREIGN KEY(owner_id) REFERENCES client_users (id) ON DELETE CASCADE,
     CONSTRAINT ux_mt5_owner_server_login UNIQUE (owner_id, server, login)
 );

@@ -41,6 +41,8 @@ func (api clientMT5API) register(mux *http.ServeMux) {
 		mux.HandleFunc("PUT "+prefix+"/accounts/{account_id}/ea-choice", api.setEAChoice)
 		mux.HandleFunc("POST "+prefix+"/accounts/{account_id}/custom-ea", api.uploadCustomEA)
 		mux.HandleFunc("POST "+prefix+"/accounts/{account_id}/catalog-ea", api.applyCatalogEA)
+		mux.HandleFunc("GET "+prefix+"/accounts/{account_id}/symbols", api.listBrokerSymbols)
+		mux.HandleFunc("PUT "+prefix+"/accounts/{account_id}/custom-ea/symbol", api.setCustomEASymbol)
 		mux.HandleFunc("GET "+prefix+"/accounts/{account_id}/custom-ea/params", api.customEAParams)
 		mux.HandleFunc("PUT "+prefix+"/accounts/{account_id}/custom-ea/params", api.customEAParams)
 		mux.HandleFunc("PUT "+prefix+"/accounts/{account_id}/custom-ea/paused", api.setCustomEAPaused)
@@ -224,6 +226,7 @@ func (api clientMT5API) listAccounts(w http.ResponseWriter, r *http.Request) {
 	rows, err := api.pool.Query(ctx, `
 		SELECT a.id, a.label, a.server, a.login, a.plan, a.execution_mode, a.active, a.last_seen_at, a.created_at,
 		       a.rental_expires_at, a.ea_mode, a.custom_ea_name, a.custom_ea_paused,
+		       a.custom_ea_symbol, a.broker_symbols,
 		       s.balance, s.equity, s.floating_profit, s.currency, s.trade_mode, s.observed_at,
 		       s.terminal_trade_allowed, s.expert_trade_allowed,
 	       p.account_id, p.login_status, p.login_message, p.follower_symbol, p.active, p.status,
@@ -247,7 +250,7 @@ func (api clientMT5API) listAccounts(w http.ResponseWriter, r *http.Request) {
 		var active bool
 		var lastSeen, createdAt, stateObserved sql.NullTime
 		var rentalExpires sql.NullTime
-		var eaMode, customEAName sql.NullString
+		var eaMode, customEAName, customEASymbol, brokerSymbolsRaw sql.NullString
 		var customEAPaused bool
 		var balance, equity, floating sql.NullFloat64
 		var currency, tradeMode sql.NullString
@@ -260,6 +263,7 @@ func (api clientMT5API) listAccounts(w http.ResponseWriter, r *http.Request) {
 		var ratio, fixedLot, maxOrder, maxTotal sql.NullFloat64
 		var maxPositions sql.NullInt64
 		if err := rows.Scan(&id, &label, &server, &login, &plan, &mode, &active, &lastSeen, &createdAt, &rentalExpires, &eaMode, &customEAName, &customEAPaused,
+			&customEASymbol, &brokerSymbolsRaw,
 			&balance, &equity, &floating, &currency, &tradeMode, &stateObserved, &terminalAllowed, &expertAllowed,
 			&profileID, &loginStatus, &loginMessage, &followerSymbol, &profileActive, &profileStatus,
 			&statusMessage, &profileSeen, &profileUpdated, &lotMode, &ratio, &fixedLot, &maxOrder, &maxTotal, &maxPositions); err != nil {
@@ -282,11 +286,19 @@ func (api clientMT5API) listAccounts(w http.ResponseWriter, r *http.Request) {
 		case !masterOnline:
 			connection = "waiting_for_source"
 		}
+		brokerSymbolsCount := 0
+		if brokerSymbolsRaw.Valid && strings.TrimSpace(brokerSymbolsRaw.String) != "" {
+			var parsedSyms []string
+			if json.Unmarshal([]byte(brokerSymbolsRaw.String), &parsedSyms) == nil {
+				brokerSymbolsCount = len(parsedSyms)
+			}
+		}
 		payload := map[string]any{
 			"id": id, "label": label, "server": server, "login": login, "plan": plan,
 			"execution_mode": mode, "role": "follower", "active": active,
 			"last_seen_at": nullableWIB(lastSeen, wib), "connection_status": connection,
 			"rental_expires_at": nullableWIB(rentalExpires, wib), "ea_mode": nullableString(eaMode), "custom_ea_name": nullableString(customEAName), "custom_ea_paused": customEAPaused,
+			"custom_ea_symbol": nullableString(customEASymbol), "broker_symbols_count": brokerSymbolsCount,
 			"balance": nullableFloat(balance), "equity": nullableFloat(equity), "floating_profit": nullableFloat(floating),
 			"currency": nullableString(currency), "trade_mode": nullableString(tradeMode),
 			"state_updated_at": nullableWIB(stateObserved, wib), "created_at": nullableWIB(createdAt, wib),
@@ -466,7 +478,7 @@ func (api clientMT5API) applyCatalogEA(w http.ResponseWriter, r *http.Request) {
 		    custom_ea_updated_at=$5,
 		    custom_ea_inputs=$6,
 		    custom_ea_params=$7,
-		    custom_ea_paused=0
+		    custom_ea_paused=1
 		WHERE id=$1 AND owner_id=$2
 	`, accountID, ownerID, fileName, fileData, time.Now().UTC().Format(time.RFC3339Nano), fileInputs, paramsVal)
 	if err != nil {
@@ -484,6 +496,126 @@ func (api clientMT5API) applyCatalogEA(w http.ResponseWriter, r *http.Request) {
 		"catalog_ea_id":   payload.CatalogEAID,
 		"catalog_ea_name": eaTitle,
 	})
+}
+
+func (api clientMT5API) listBrokerSymbols(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	ownerID, ok := requireClient(ctx, api.pool, w, r)
+	if !ok {
+		return
+	}
+	accountID, err := strconv.ParseInt(r.PathValue("account_id"), 10, 64)
+	if err != nil || accountID <= 0 {
+		writeError(w, http.StatusNotFound, "Akun MT5 tidak ditemukan")
+		return
+	}
+	var rawSymbols, selectedSymbol sql.NullString
+	err = api.pool.QueryRow(ctx, `SELECT broker_symbols, custom_ea_symbol FROM mt5_accounts WHERE id=$1 AND owner_id=$2`, accountID, ownerID).Scan(&rawSymbols, &selectedSymbol)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "Akun MT5 tidak ditemukan")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "Daftar pair broker tidak tersedia")
+		return
+	}
+	all := make([]string, 0)
+	if rawSymbols.Valid && strings.TrimSpace(rawSymbols.String) != "" {
+		_ = json.Unmarshal([]byte(rawSymbols.String), &all)
+	}
+	query := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("q")))
+	filtered := make([]string, 0, len(all))
+	if query == "" {
+		limit := len(all)
+		if limit > 250 {
+			limit = 250
+		}
+		filtered = append(filtered, all[:limit]...)
+	} else {
+		prefixMatches := make([]string, 0)
+		containsMatches := make([]string, 0)
+		for _, sym := range all {
+			upper := strings.ToUpper(sym)
+			if strings.HasPrefix(upper, query) {
+				prefixMatches = append(prefixMatches, sym)
+			} else if strings.Contains(upper, query) {
+				containsMatches = append(containsMatches, sym)
+			}
+		}
+		filtered = append(filtered, prefixMatches...)
+		filtered = append(filtered, containsMatches...)
+		if len(filtered) > 250 {
+			filtered = filtered[:250]
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"symbols":         filtered,
+		"total":           len(all),
+		"selected_symbol": strings.TrimSpace(selectedSymbol.String),
+	})
+}
+
+func (api clientMT5API) setCustomEASymbol(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	ownerID, ok := requireClient(ctx, api.pool, w, r)
+	if !ok {
+		return
+	}
+	accountID, err := strconv.ParseInt(r.PathValue("account_id"), 10, 64)
+	if err != nil || accountID <= 0 {
+		writeError(w, http.StatusNotFound, "Akun MT5 tidak ditemukan")
+		return
+	}
+	var payload struct {
+		Symbol string `json:"symbol"`
+	}
+	if err := decodeJSON(w, r, &payload, 8<<10); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, "Pair tidak valid")
+		return
+	}
+	symbol := strings.TrimSpace(payload.Symbol)
+	if symbol == "" || len(symbol) > 64 || strings.ContainsAny(symbol, "\x00\r\n,=") {
+		writeError(w, http.StatusUnprocessableEntity, "Pilih nama pair broker yang valid")
+		return
+	}
+	if strings.HasPrefix(strings.ToUpper(symbol), "XAUUSD247") {
+		writeError(w, http.StatusUnprocessableEntity, "Pair XAUUSD247 tidak didukung")
+		return
+	}
+	var rawSymbols sql.NullString
+	err = api.pool.QueryRow(ctx, `SELECT broker_symbols FROM mt5_accounts WHERE id=$1 AND owner_id=$2`, accountID, ownerID).Scan(&rawSymbols)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "Akun MT5 tidak ditemukan")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "Akun MT5 tidak tersedia")
+		return
+	}
+	if rawSymbols.Valid && strings.TrimSpace(rawSymbols.String) != "" {
+		var all []string
+		if json.Unmarshal([]byte(rawSymbols.String), &all) == nil && len(all) > 0 {
+			matched := ""
+			for _, candidate := range all {
+				if strings.EqualFold(candidate, symbol) {
+					matched = candidate
+					break
+				}
+			}
+			if matched == "" {
+				writeError(w, http.StatusUnprocessableEntity, "Pair tidak ditemukan pada daftar simbol broker akun Anda")
+				return
+			}
+			symbol = matched
+		}
+	}
+	if _, err := api.pool.Exec(ctx, `UPDATE mt5_accounts SET custom_ea_symbol=$3 WHERE id=$1 AND owner_id=$2`, accountID, ownerID, symbol); err != nil {
+		writeError(w, http.StatusServiceUnavailable, "Pair EA tidak dapat disimpan")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "saved", "custom_ea_symbol": symbol})
 }
 
 func requireClient(ctx context.Context, pool *dbstore.Pool, w http.ResponseWriter, r *http.Request) (int64, bool) {

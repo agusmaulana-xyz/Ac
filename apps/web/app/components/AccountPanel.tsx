@@ -65,6 +65,8 @@ type Account = {
   ea_mode?: string | null;
   custom_ea_name?: string | null;
   custom_ea_paused?: boolean;
+  custom_ea_symbol?: string | null;
+  broker_symbols_count?: number;
   active: boolean;
   last_seen_at?: string | null;
   connection_status: string;
@@ -350,6 +352,49 @@ function ManagedAccountCard({
   const [liveConfirmOpen, setLiveConfirmOpen] = useState(false);
   const [catalogEAs, setCatalogEAs] = useState<Array<{ id: number; name: string; symbol: string; timeframe: string; has_ea_file?: boolean }>>([]);
   const [selectedCatalogEAId, setSelectedCatalogEAId] = useState("");
+  const [pairQuery, setPairQuery] = useState("");
+  const [pairOptions, setPairOptions] = useState<string[]>([]);
+  const [pairTotal, setPairTotal] = useState(0);
+  const [selectedPair, setSelectedPair] = useState(account.custom_ea_symbol || "");
+  const [pairSearchBusy, setPairSearchBusy] = useState(false);
+  const [pairSaveBusy, setPairSaveBusy] = useState(false);
+  const [pairMessage, setPairMessage] = useState("");
+
+  useEffect(() => {
+    setSelectedPair(account.custom_ea_symbol || "");
+  }, [account.custom_ea_symbol]);
+
+  useEffect(() => {
+    if (account.managed_copy?.login_status !== "VALID" && (account.broker_symbols_count ?? 0) === 0) return;
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      setPairSearchBusy(true);
+      try {
+        const q = pairQuery.trim();
+        const url = q
+          ? `mt5/accounts/${account.id}/symbols?q=${encodeURIComponent(q)}`
+          : `mt5/accounts/${account.id}/symbols`;
+        const res = await apiRequest<{ symbols?: string[]; total?: number; selected_symbol?: string }>(url);
+        if (cancelled) return;
+        const list = Array.isArray(res.symbols) ? res.symbols : [];
+        setPairOptions(list);
+        setPairTotal(typeof res.total === "number" ? res.total : list.length);
+        if (res.selected_symbol) {
+          setSelectedPair((prev) => prev || res.selected_symbol || "");
+        } else if (!selectedPair && list.length > 0) {
+          setSelectedPair(list[0]);
+        }
+      } catch {
+        if (!cancelled) setPairOptions([]);
+      } finally {
+        if (!cancelled) setPairSearchBusy(false);
+      }
+    }, pairQuery.trim() ? 220 : 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [account.id, account.broker_symbols_count, account.managed_copy?.login_status, pairQuery]);
 
   useEffect(() => {
     let alive = true;
@@ -629,6 +674,28 @@ function ManagedAccountCard({
     }
   };
 
+  const handleSaveEAPair = async () => {
+    const sym = selectedPair.trim();
+    if (!sym) {
+      setPairMessage("Pilih pair broker terlebih dahulu.");
+      return;
+    }
+    setPairSaveBusy(true);
+    setPairMessage("");
+    try {
+      const res = await apiRequest<{ custom_ea_symbol?: string }>(`mt5/accounts/${account.id}/custom-ea/symbol`, {
+        method: "PUT",
+        body: JSON.stringify({ symbol: sym }),
+      });
+      setPairMessage(`Pair aktif disimpan: ${res.custom_ea_symbol || sym}.`);
+      onReload();
+    } catch (error) {
+      setPairMessage(error instanceof Error ? error.message : "Pair gagal disimpan.");
+    } finally {
+      setPairSaveBusy(false);
+    }
+  };
+
   const handleApplyCatalogEA = async () => {
     const catalogId = Number(selectedCatalogEAId);
     if (!Number.isFinite(catalogId) || catalogId <= 0) {
@@ -794,9 +861,62 @@ function ManagedAccountCard({
         </div>
         <p className="account-ea-note">
           {account.ea_mode === "CUSTOM"
-            ? `${account.custom_ea_name || "EA terpasang"} · ${account.custom_ea_paused ? "dijeda, atur parameter lalu jalankan" : "berjalan"}`
+            ? `${account.custom_ea_name || "EA terpasang"}${account.custom_ea_symbol ? ` · Pair: ${account.custom_ea_symbol}` : ""} · ${account.custom_ea_paused ? "dijeda, pilih pair & atur parameter lalu jalankan" : "berjalan"}`
             : "Terminal sewa memakai EA bawaan server."}
         </p>
+        {profile.login_status === "VALID" || account.ea_mode === "CUSTOM" ? (
+          <div className="account-ea-catalog">
+            <label htmlFor={`ea-pair-search-${account.id}`}>
+              Cari pair broker (real-time sesuai broker)
+              <input
+                id={`ea-pair-search-${account.id}`}
+                type="search"
+                placeholder="Ketik pair, misal XAUUSD, EURUSD, GBPJPY, BTCUSD…"
+                value={pairQuery}
+                onChange={(event) => setPairQuery(event.currentTarget.value)}
+                disabled={pairSaveBusy}
+              />
+            </label>
+            <label htmlFor={`ea-pair-select-${account.id}`}>
+              Pair untuk menjalankan EA
+              <select
+                id={`ea-pair-select-${account.id}`}
+                value={selectedPair}
+                onChange={(event) => setSelectedPair(event.currentTarget.value)}
+                disabled={pairSaveBusy || pairOptions.length === 0}
+              >
+                <option value="">
+                  {pairOptions.length > 0 ? "Pilih pair dari broker…" : "Belum ada daftar pair dari broker"}
+                </option>
+                {selectedPair && !pairOptions.includes(selectedPair) ? (
+                  <option value={selectedPair}>{selectedPair}</option>
+                ) : null}
+                {pairOptions.map((sym) => (
+                  <option key={sym} value={sym}>
+                    {sym}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <span className="field-help" role="status">
+              {pairSearchBusy
+                ? "Memuat daftar pair dari broker…"
+                : pairTotal > 0
+                  ? `Menampilkan ${pairOptions.length} dari ${pairTotal} pair yang tersedia di broker Anda.${account.custom_ea_symbol ? ` Pair tersimpan: ${account.custom_ea_symbol}.` : ""}`
+                  : "Daftar pair broker belum tersinkron. Simpan ulang kredensial login sekali agar terminal MT5 mengirim semua pair broker."}
+            </span>
+            <div className="account-ea-actions">
+              <button
+                type="button"
+                disabled={pairSaveBusy || !selectedPair}
+                onClick={() => void handleSaveEAPair()}
+              >
+                {pairSaveBusy ? "Menyimpan…" : "Simpan Pair EA"}
+              </button>
+              {pairMessage ? <span className="status" role="status">{pairMessage}</span> : null}
+            </div>
+          </div>
+        ) : null}
         {account.ea_mode === "CUSTOM" ? (
           <div className="account-ea-actions">
             <button type="button" disabled={eaBusy} onClick={() => void handleCustomEAPaused(!account.custom_ea_paused)}>

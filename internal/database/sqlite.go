@@ -107,6 +107,8 @@ func ensureSchema(ctx context.Context, filename string) error {
 		{"mt5_accounts", "custom_ea_inputs", "TEXT"},
 		{"mt5_accounts", "custom_ea_params", "TEXT"},
 		{"mt5_accounts", "custom_ea_paused", "INTEGER NOT NULL DEFAULT 0"},
+		{"mt5_accounts", "custom_ea_symbol", "VARCHAR(64)"},
+		{"mt5_accounts", "broker_symbols", "TEXT"},
 	} {
 		query := `ALTER TABLE ` + migration.table + ` ADD COLUMN ` + migration.column + ` ` + migration.definition
 		if _, err := db.ExecContext(ctx, query); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column name") {

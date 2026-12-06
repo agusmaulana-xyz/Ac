@@ -67,8 +67,10 @@ type job struct {
 	CustomEAName      string            `json:"custom_ea_name"`
 	CustomEAUpdatedAt string            `json:"custom_ea_updated_at"`
 	CustomEAParams    map[string]string `json:"custom_ea_params"`
-	CustomEAPaused    bool              `json:"custom_ea_paused"`
-	CustomEAInputsKnown bool            `json:"custom_ea_inputs_known"`
+	CustomEAPaused      bool              `json:"custom_ea_paused"`
+	CustomEAInputsKnown bool              `json:"custom_ea_inputs_known"`
+	CustomEASymbol      string            `json:"custom_ea_symbol"`
+	BrokerSymbolsKnown  bool              `json:"broker_symbols_known"`
 }
 
 type loginCheck struct {
@@ -576,7 +578,13 @@ func (w *worker) makeJobConfig(j job, reporter bool) (string, string, string, er
 		return "", "", "", err
 	}
 	startupConfig := filepath.Join(accountDir, "managed-startup.ini")
-	startupSymbol := w.knownAccountSymbol(j.AccountID, mustInt(j.Login), accountDir)
+	startupSymbol := ""
+	if !reporter && j.EAMode == "CUSTOM" && strings.TrimSpace(j.CustomEASymbol) != "" && !forbiddenStartupSymbol(j.CustomEASymbol) {
+		startupSymbol = strings.TrimSpace(j.CustomEASymbol)
+	}
+	if startupSymbol == "" {
+		startupSymbol = w.knownAccountSymbol(j.AccountID, mustInt(j.Login), accountDir)
+	}
 	if startupSymbol == "" {
 		startupSymbol = "EURUSD"
 	}
@@ -1020,6 +1028,7 @@ func (w *worker) removeOrphan(id int64) error {
 // not restart a running terminal.
 func jobFingerprint(j job) string {
 	j.CustomEAInputsKnown = false
+	j.BrokerSymbolsKnown = false
 	return fingerprint(j)
 }
 

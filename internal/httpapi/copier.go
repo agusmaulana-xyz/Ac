@@ -48,6 +48,8 @@ type copierJob struct {
 	CustomEAParams    map[string]string `json:"custom_ea_params"`
 	CustomEAPaused    bool              `json:"custom_ea_paused"`
 	CustomEAInputsKnown bool            `json:"custom_ea_inputs_known"`
+	CustomEASymbol      string          `json:"custom_ea_symbol"`
+	BrokerSymbolsKnown  bool            `json:"broker_symbols_known"`
 }
 
 type loginCheckJob struct {
@@ -141,6 +143,7 @@ func (api copierAPI) register(mux *http.ServeMux, prefix string) {
 	mux.HandleFunc("POST "+prefix+"/copier/jobs/{account_id}/status", api.reportStatus)
 	mux.HandleFunc("POST "+prefix+"/copier/jobs/{account_id}/report", api.reportAccount)
 	mux.HandleFunc("POST "+prefix+"/copier/accounts/{account_id}/custom-ea/inputs", api.reportCustomEAInputs)
+	mux.HandleFunc("POST "+prefix+"/copier/accounts/{account_id}/symbols", api.reportBrokerSymbols)
 	mux.HandleFunc("GET "+prefix+"/copier/accounts/{account_id}/custom-ea", api.customEA)
 }
 
@@ -188,6 +191,57 @@ func (api copierAPI) reportCustomEAInputs(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (api copierAPI) reportBrokerSymbols(w http.ResponseWriter, r *http.Request) {
+	if !api.requireWorker(w, r) {
+		return
+	}
+	noStore(w)
+	accountID, ok := pathAccountID(r)
+	if !ok {
+		writeError(w, http.StatusNotFound, "Akun tidak ditemukan")
+		return
+	}
+	var payload struct {
+		Symbols []string `json:"symbols"`
+	}
+	if err := decodeJSON(w, r, &payload, 1<<20); err != nil || payload.Symbols == nil {
+		writeError(w, http.StatusUnprocessableEntity, "Daftar simbol broker tidak valid")
+		return
+	}
+	seen := make(map[string]struct{}, len(payload.Symbols))
+	cleaned := make([]string, 0, len(payload.Symbols))
+	for _, raw := range payload.Symbols {
+		sym := strings.TrimSpace(raw)
+		if sym == "" || len(sym) > 64 || strings.ContainsAny(sym, "\x00\r\n,=") {
+			continue
+		}
+		upper := strings.ToUpper(sym)
+		if strings.HasPrefix(upper, "XAUUSD247") {
+			continue
+		}
+		if _, dup := seen[upper]; dup {
+			continue
+		}
+		seen[upper] = struct{}{}
+		cleaned = append(cleaned, sym)
+		if len(cleaned) >= 5000 {
+			break
+		}
+	}
+	encoded, err := json.Marshal(cleaned)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, "Daftar simbol broker tidak valid")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	if _, err := api.pool.Exec(ctx, `UPDATE mt5_accounts SET broker_symbols=$2 WHERE id=$1`, accountID, string(encoded)); err != nil {
+		writeError(w, http.StatusServiceUnavailable, "Daftar simbol broker tidak dapat disimpan")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "count": len(cleaned)})
 }
 
 func (api copierAPI) customEA(w http.ResponseWriter, r *http.Request) {
@@ -346,7 +400,9 @@ func (api copierAPI) jobs(w http.ResponseWriter, r *http.Request) {
 		SELECT a.id, a.label, a.login, a.server, p.password_ciphertext, p.follower_symbol,
 		       p.mode_lot, p.ratio_lot, p.lot_tetap, p.max_lot_per_order, p.max_lot_total,
 	       p.max_open_positions, COALESCE(a.ea_mode, 'SERVER'), COALESCE(a.custom_ea_name, ''),
-	       COALESCE(a.custom_ea_updated_at, ''), a.custom_ea_params, a.custom_ea_paused, a.custom_ea_inputs		FROM managed_copy_profiles AS p
+	       COALESCE(a.custom_ea_updated_at, ''), a.custom_ea_params, a.custom_ea_paused, a.custom_ea_inputs,
+	       COALESCE(a.custom_ea_symbol, ''), CASE WHEN a.broker_symbols IS NOT NULL AND length(a.broker_symbols) > 2 THEN 1 ELSE 0 END
+		FROM managed_copy_profiles AS p
 		JOIN mt5_accounts AS a ON a.id = p.account_id
 		WHERE (p.active = TRUE OR (a.ea_mode = 'CUSTOM' AND p.login_status = 'VALID'))
 		  AND a.execution_mode = 'MANAGED'
@@ -361,13 +417,16 @@ func (api copierAPI) jobs(w http.ResponseWriter, r *http.Request) {
 		var job copierJob
 		var ciphertext string
 		var rawParams, rawInputs sql.NullString
+		var symbolsKnownInt int
 		if err := rows.Scan(&job.AccountID, &job.Label, &job.Login, &job.Server, &ciphertext,
 			&job.FollowerSymbol, &job.ModeLot, &job.RatioLot, &job.FixedLot, &job.MaxLotPerOrder,
-			&job.MaxLotTotal, &job.MaxOpenPositions, &job.EAMode, &job.CustomEAName, &job.CustomEAUpdatedAt, &rawParams, &job.CustomEAPaused, &rawInputs); err != nil {
+			&job.MaxLotTotal, &job.MaxOpenPositions, &job.EAMode, &job.CustomEAName, &job.CustomEAUpdatedAt, &rawParams, &job.CustomEAPaused, &rawInputs,
+			&job.CustomEASymbol, &symbolsKnownInt); err != nil {
 			rows.Close()
 			writeError(w, http.StatusServiceUnavailable, "Worker gagal membaca job")
 			return
 		}
+		job.BrokerSymbolsKnown = symbolsKnownInt != 0
 		if job.EAMode == "CUSTOM" {
 			job.CustomEAParams = decodeStoredParams(rawParams)
 			job.CustomEAInputsKnown = rawInputs.Valid && rawInputs.String != ""

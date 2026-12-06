@@ -243,6 +243,29 @@ void OnDeinit(const int reason)
    EventKillTimer();
   }
 
+void WriteBrokerSymbolsFile()
+  {
+   int file = FileOpen("algentra-broker-symbols.txt", FILE_WRITE|FILE_TXT|FILE_ANSI|FILE_SHARE_READ|FILE_SHARE_WRITE);
+   if(file == INVALID_HANDLE)
+      return;
+   int total = SymbolsTotal(false);
+   for(int i = 0; i < total; i++)
+     {
+      string sym = SymbolName(i, false);
+      if(sym == "")
+         continue;
+      string upper = sym;
+      StringToUpper(upper);
+      if(StringFind(upper, "XAUUSD247") == 0)
+         continue;
+      if(SymbolInfoInteger(sym, SYMBOL_TRADE_MODE) == SYMBOL_TRADE_MODE_DISABLED)
+         continue;
+      FileWriteString(file, sym + "\n");
+     }
+   FileFlush(file);
+   FileClose(file);
+  }
+
 void OnTimer()
   {
    // One terminal, one chart: close charts restored from the template profile.
@@ -288,5 +311,6 @@ void OnTimer()
       WriteStatus(false, false, "Login broker berhasil; memilih " + g_probe_gold_symbol + " pada timeframe M1.");
       return;
      }
+   WriteBrokerSymbolsFile();
    WriteStatus(true, true, "Login broker berhasil; simbol akun " + g_probe_gold_symbol + " dipilih pada M1.");
   }
