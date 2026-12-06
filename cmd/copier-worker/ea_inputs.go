@@ -185,7 +185,8 @@ func (w *worker) captureRunningInputs(j job, c *child) bool {
 }
 
 // readChartInputs parses the saved chart profile written by MT5 and returns
-// the inputs of the attached expert.
+// the inputs of the attached custom expert, skipping Algentra's built-in
+// MT5FollowerCopyEA reporter chart when both run in one terminal.
 func readChartInputs(accountDir string) ([]discoveredInput, bool) {
 	files, _ := filepath.Glob(filepath.Join(accountDir, "MQL5", "Profiles", "Charts", "Default", "*.chr"))
 	for _, file := range files {
@@ -193,11 +194,39 @@ func readChartInputs(accountDir string) ([]discoveredInput, bool) {
 		if err != nil {
 			continue
 		}
-		if inputs, ok := parseChartInputs(decodeChartFile(data)); ok {
+		decoded := decodeChartFile(data)
+		if isBuiltinReporterChart(decoded) {
+			continue
+		}
+		if inputs, ok := parseChartInputs(decoded); ok {
 			return inputs, true
 		}
 	}
 	return nil, false
+}
+
+func isBuiltinReporterChart(text string) bool {
+	inExpert := false
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		switch line {
+		case "<expert>":
+			inExpert = true
+			continue
+		case "</expert>":
+			inExpert = false
+			continue
+		}
+		if !inExpert {
+			continue
+		}
+		if name, value, ok := strings.Cut(line, "="); ok && strings.EqualFold(strings.TrimSpace(name), "name") {
+			if strings.EqualFold(strings.TrimSpace(value), "MT5FollowerCopyEA") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func decodeChartFile(data []byte) string {

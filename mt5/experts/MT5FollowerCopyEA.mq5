@@ -760,7 +760,7 @@ void EnsureDefaultGoldChart()
 // the chart carrying this EA. Keep the EA's chart and close the restored extras.
 void KeepSingleManagedChart()
   {
-   if(!ManagedMode)
+   if(!ManagedMode || DryRun)
       return;
 
    ulong now_ms = GetTickCount64();

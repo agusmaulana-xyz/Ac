@@ -114,6 +114,7 @@ type worker struct {
 	masterBinary  string
 	feed          *managed.Feed
 	checkMu       sync.Mutex
+	probeMu       sync.Mutex
 	checking      map[int64]bool
 	checks        sync.WaitGroup
 }
@@ -484,8 +485,8 @@ func (w *worker) launch(j job, now time.Time, reporter bool) error {
 		c.done <- cmd.Wait()
 		close(c.stopped)
 	}()
-	go manageMT5Charts(uint32(cmd.Process.Pid), c.stopped, true)
-	if c.executor == "mt5_ea" || reporter {
+	go manageMT5Charts(uint32(cmd.Process.Pid), c.stopped, c.executor != "custom_ea")
+	if c.executor == "mt5_ea" || c.executor == "custom_ea" || reporter {
 		go w.serveManagedFileBridge(c)
 		go w.watchReport(c)
 	}
@@ -501,14 +502,10 @@ func (w *worker) makeJobConfig(j job, reporter bool) (string, string, string, er
 	if j.AccountID <= 0 || j.BrokerPassword == "" || j.Login == "" || j.Server == "" {
 		return "", "", "", errors.New("data akun follower tidak lengkap")
 	}
-	var token string
-	var err error
 	customEA := strings.EqualFold(j.EAMode, "CUSTOM") && !reporter
-	if !customEA {
-		token, err = newFeedToken()
-		if err != nil {
-			return "", "", "", err
-		}
+	token, err := newFeedToken()
+	if err != nil {
+		return "", "", "", err
 	}
 	name := fmt.Sprintf("managed_%d", j.AccountID)
 	if reporter {
@@ -527,6 +524,7 @@ func (w *worker) makeJobConfig(j job, reporter bool) (string, string, string, er
 		w.feed.Unregister(j.AccountID)
 		return "", "", "", errors.New("salinan terminal follower tidak lengkap")
 	}
+	seedTerminalConfigFromProbe(accountDir, filepath.Join(w.cfg.runtimeDir, "terminals", probeDirName))
 	stripUnusedMQL5Examples(accountDir)
 	clearSavedCharts(accountDir)
 	if err := enableAutoTrading(accountDir); err != nil {
@@ -538,6 +536,19 @@ func (w *worker) makeJobConfig(j job, reporter bool) (string, string, string, er
 		return "", "", "", errors.New("daftar server broker MT5 tidak tersedia pada terminal")
 	}
 	startupServer := w.loginServerFor(accountDir, j.Server)
+	startupSymbol := ""
+	if !reporter && j.EAMode == "CUSTOM" && strings.TrimSpace(j.CustomEASymbol) != "" && !forbiddenStartupSymbol(j.CustomEASymbol) {
+		startupSymbol = strings.TrimSpace(j.CustomEASymbol)
+	}
+	if startupSymbol == "" {
+		startupSymbol = w.knownAccountSymbol(j.AccountID, mustInt(j.Login), accountDir)
+	}
+	if startupSymbol == "" && strings.TrimSpace(j.CustomEASymbol) != "" && !forbiddenStartupSymbol(j.CustomEASymbol) {
+		startupSymbol = strings.TrimSpace(j.CustomEASymbol)
+	}
+	if startupSymbol == "" {
+		startupSymbol = "EURUSD"
+	}
 	expertName, presetName := "MT5FollowerCopyEA", name+".set"
 	if customEA {
 		customData, err := w.download(fmt.Sprintf("/api/mt5/copier/accounts/%d/custom-ea", j.AccountID))
@@ -574,24 +585,16 @@ func (w *worker) makeJobConfig(j job, reporter bool) (string, string, string, er
 				return "", "", "", fmt.Errorf("parameter EA custom akun %d tidak dapat ditulis: %w", j.AccountID, err)
 			}
 		}
+		// Attach DryRun reporter chart inside the same terminal so Custom EA
+		// accounts use only 1 terminal64.exe instead of 2 (50% RAM savings).
+		if err := w.prepareConsolidatedReporterChart(j, token, accountDir, startupSymbol); err != nil {
+			log.Printf("reporter terpadu akun %d gagal disiapkan: %v", j.AccountID, err)
+		}
 	} else if err := w.prepareManagedEA(j, token, accountDir, name, reporter); err != nil {
 		w.feed.Unregister(j.AccountID)
 		return "", "", "", err
 	}
 	startupConfig := filepath.Join(accountDir, "managed-startup.ini")
-	startupSymbol := ""
-	if !reporter && j.EAMode == "CUSTOM" && strings.TrimSpace(j.CustomEASymbol) != "" && !forbiddenStartupSymbol(j.CustomEASymbol) {
-		startupSymbol = strings.TrimSpace(j.CustomEASymbol)
-	}
-	if startupSymbol == "" {
-		startupSymbol = w.knownAccountSymbol(j.AccountID, mustInt(j.Login), accountDir)
-	}
-	if startupSymbol == "" && strings.TrimSpace(j.CustomEASymbol) != "" && !forbiddenStartupSymbol(j.CustomEASymbol) {
-		startupSymbol = strings.TrimSpace(j.CustomEASymbol)
-	}
-	if startupSymbol == "" {
-		startupSymbol = "EURUSD"
-	}
 	if err := writeManagedStartup(startupConfig, j, expertName, presetName, startupServer, startupSymbol); err != nil {
 		w.feed.Unregister(j.AccountID)
 		return "", "", "", err
@@ -686,6 +689,9 @@ func (w *worker) syncOnce() error {
 	}
 	if entries, err := os.ReadDir(filepath.Join(w.cfg.runtimeDir, "terminals")); err == nil {
 		for _, entry := range entries {
+			if entry.Name() == probeDirName {
+				continue
+			}
 			id, parseErr := parsePositive(strings.TrimSuffix(entry.Name(), reporterDirSuffix))
 			if entry.IsDir() && parseErr == nil {
 				if _, ok := managed[id]; !ok && !w.isChecking(id) {
@@ -716,9 +722,10 @@ func (w *worker) syncOnce() error {
 			continue
 		}
 		sum := jobFingerprint(j)
-		if !strings.EqualFold(j.EAMode, "CUSTOM") {
-			w.stopReporter(id)
-		}
+		// Active Copy Trading and active Custom EA both run inside a single
+		// terminal (Custom EA carries a consolidated reporter chart), so stop
+		// any standalone paused-state reporter terminal to keep RAM low.
+		w.stopReporter(id)
 		if current != nil && current.fingerprint != sum {
 			w.stopMainChild(id, false)
 			current = nil
@@ -742,7 +749,7 @@ func (w *worker) syncOnce() error {
 		select {
 		case err := <-current.done:
 			delete(w.children, id)
-			if current.executor != "custom_ea" {
+			if w.reporters[id] == nil {
 				w.feed.Unregister(id)
 			}
 			w.failures[id]++
@@ -761,7 +768,6 @@ func (w *worker) syncOnce() error {
 			}
 			w.failures[id] = 0
 			_ = w.report(id, "RUNNING", "EA kustom berjalan pada terminal sewa.")
-			w.ensureReporter(j)
 			continue
 		}
 		info, err := os.Stat(current.heartbeat)
@@ -907,8 +913,7 @@ func (w *worker) stopMainChild(id int64, report bool) {
 		return
 	}
 	delete(w.children, id)
-	// A custom EA never registers with the feed; the id may belong to its reporter.
-	if c.executor != "custom_ea" {
+	if w.reporters[id] == nil {
 		w.feed.Unregister(id)
 	}
 	if c.startupINI != "" {

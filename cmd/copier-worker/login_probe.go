@@ -22,6 +22,7 @@ import (
 const (
 	probeTimeout    = 90 * time.Second
 	probeStatusFile = "algentra-login-probe.json"
+	probeDirName    = "_probe"
 )
 
 type probeStatus struct {
@@ -51,7 +52,13 @@ func (w *worker) probeLogin(check loginCheck) (bool, string) {
 	if server == "" || check.BrokerPassword == "" || strings.ContainsAny(server+check.BrokerPassword, "\r\n\x00") {
 		return false, "Server atau password broker kosong atau mengandung karakter yang tidak valid."
 	}
-	accountDir := filepath.Join(w.cfg.runtimeDir, "terminals", fmt.Sprint(check.AccountID))
+	// Serialize login checks on a single warm reusable terminal (_probe) so MT5
+	// never unpacks/recompiles 100+ built-in examples on every new account and
+	// concurrent probes never exhaust RAM on smaller VPS nodes.
+	w.probeMu.Lock()
+	defer w.probeMu.Unlock()
+
+	accountDir := filepath.Join(w.cfg.runtimeDir, "terminals", probeDirName)
 	terminal := filepath.Join(accountDir, "terminal64.exe")
 	// Terminal sisa dari pemeriksaan sebelumnya (timeout) masih mengunci file,
 	// folder data, dan port MCP 22346. Tutup dulu sebelum memulai yang baru.
@@ -107,7 +114,8 @@ func (w *worker) probeLogin(check loginCheck) (bool, string) {
 	statusName := fmt.Sprintf("algentra-login-probe-%d.json", check.AccountID)
 	statusPath := filepath.Join(commonFilesDir, statusName)
 	portableStatusPath := filepath.Join(filesDir, statusName)
-	for _, oldPath := range []string{statusPath, portableStatusPath, legacyStatusPath} {
+	brokerSymbolsPath := filepath.Join(filesDir, "algentra-broker-symbols.txt")
+	for _, oldPath := range []string{statusPath, portableStatusPath, legacyStatusPath, brokerSymbolsPath} {
 		if err := os.Remove(oldPath); err != nil && !os.IsNotExist(err) {
 			return false, terminalInUseMessage
 		}
@@ -132,6 +140,10 @@ func (w *worker) probeLogin(check loginCheck) (bool, string) {
 	// A server no terminal here knows yet is reached through its access point.
 	loginServer := w.loginServerFor(accountDir, server)
 	startupSymbol := w.knownAccountSymbol(check.AccountID, login, accountDir)
+	if startupSymbol == "" {
+		existingAccountDir := filepath.Join(w.cfg.runtimeDir, "terminals", fmt.Sprint(check.AccountID))
+		startupSymbol = marketWatchSymbol(existingAccountDir, login)
+	}
 	if startupSymbol == "" {
 		// New account: let the broker sync once so the chart can open on a
 		// symbol the account really has, instead of guessing XAUUSD.
@@ -234,7 +246,7 @@ func (w *worker) probeLogin(check loginCheck) (bool, string) {
 				status, ok = readProbeStatusFromLogs(accountDir, offsets)
 			}
 			if ok && status.Ready {
-				return w.validateProbeResult(status, login, server, loginServer, check.AccountID)
+				return w.validateProbeResult(status, login, server, loginServer, check.AccountID, accountDir)
 			}
 			authorized, reason := scanAuthLog(accountDir, offsets, login)
 			if reason != "" {
@@ -270,7 +282,7 @@ func (w *worker) probeLogin(check loginCheck) (bool, string) {
 		if ok {
 			last, seen = status, true
 			if status.Ready {
-				return w.validateProbeResult(status, login, server, loginServer, check.AccountID)
+				return w.validateProbeResult(status, login, server, loginServer, check.AccountID, accountDir)
 			}
 		}
 		if n%2 == 1 {
@@ -307,23 +319,6 @@ func ensureNativeBrokerServers(accountDir, templateDir, masterTerminalPath, serv
 func dirExists(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.IsDir()
-}
-
-// stripUnusedMQL5Examples removes MT5's built-in MQL5\*\Examples folders from a
-// follower terminal so terminal64.exe does not spend 2-5 minutes auto-compiling
-// 100+ sample scripts/indicators before running MT5LoginProbe.
-func stripUnusedMQL5Examples(accountDir string) {
-	for _, rel := range []string{
-		filepath.Join("MQL5", "Scripts"),
-		filepath.Join("MQL5", "Indicators"),
-		filepath.Join("MQL5", "Services"),
-		filepath.Join("MQL5", "Libraries"),
-		filepath.Join("MQL5", "Experts", "Examples"),
-		filepath.Join("MQL5", "Experts", "Advisors"),
-		filepath.Join("MQL5", "Experts", "Free Robots"),
-	} {
-		_ = os.RemoveAll(filepath.Join(accountDir, rel))
-	}
 }
 
 // terminalCatalogWithServer returns the newest servers.dat of a terminal on this
@@ -438,7 +433,7 @@ func normalizedWindowsPath(value string) string {
 	return strings.ToLower(filepath.Clean(value))
 }
 
-func (w *worker) validateProbeResult(status probeStatus, login int64, expectedServer, loginServer string, accountID int64) (bool, string) {
+func (w *worker) validateProbeResult(status probeStatus, login int64, expectedServer, loginServer string, accountID int64, probeDir string) (bool, string) {
 	if status.Login != login {
 		return false, "Terminal login ke akun lain dari yang didaftarkan."
 	}
@@ -457,9 +452,45 @@ func (w *worker) validateProbeResult(status probeStatus, login int64, expectedSe
 		}
 	}
 	if status.Valid {
-		w.syncAccountBrokerSymbols(accountID)
+		w.syncAccountBrokerSymbols(accountID, probeDir)
+		w.seedFollowerFromProbe(accountID, probeDir)
 	}
 	return status.Valid, status.Message
+}
+
+// seedFollowerFromProbe copies initialized Config\terminal.ini and Config\servers.dat
+// from the warm probe terminal into an account's terminal directory so the follower
+// starts immediately without re-unpacking MT5 built-in examples or re-discovering servers.
+func (w *worker) seedFollowerFromProbe(accountID int64, probeDir string) {
+	if accountID <= 0 || probeDir == "" {
+		return
+	}
+	accountDir := filepath.Join(w.cfg.runtimeDir, "terminals", fmt.Sprint(accountID))
+	if !dirExists(accountDir) {
+		return
+	}
+	seedTerminalConfigFromProbe(accountDir, probeDir)
+}
+
+func seedTerminalConfigFromProbe(targetDir, probeDir string) {
+	if targetDir == "" || probeDir == "" || filepath.Clean(targetDir) == filepath.Clean(probeDir) {
+		return
+	}
+	for _, name := range []string{"servers.dat", "terminal.ini"} {
+		src := filepath.Join(probeDir, "Config", name)
+		info, err := os.Stat(src)
+		if err != nil || info.IsDir() || info.Size() == 0 {
+			continue
+		}
+		dst := filepath.Join(targetDir, "Config", name)
+		// Preserve existing terminal.ini if target already initialized; always refresh servers.dat.
+		if name == "terminal.ini" {
+			if _, err := os.Stat(dst); err == nil {
+				continue
+			}
+		}
+		_ = copyFile(src, dst)
+	}
 }
 
 func readBrokerSymbolsFile(accountDir string) []string {
@@ -485,12 +516,14 @@ func readBrokerSymbolsFile(accountDir string) []string {
 	return out
 }
 
-func (w *worker) syncAccountBrokerSymbols(accountID int64) {
+func (w *worker) syncAccountBrokerSymbols(accountID int64, sourceDir string) {
 	if accountID <= 0 {
 		return
 	}
-	accountDir := filepath.Join(w.cfg.runtimeDir, "terminals", fmt.Sprint(accountID))
-	symbols := readBrokerSymbolsFile(accountDir)
+	if sourceDir == "" {
+		sourceDir = filepath.Join(w.cfg.runtimeDir, "terminals", fmt.Sprint(accountID))
+	}
+	symbols := readBrokerSymbolsFile(sourceDir)
 	if len(symbols) == 0 {
 		return
 	}

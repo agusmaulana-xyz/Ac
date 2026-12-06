@@ -173,7 +173,8 @@ if (-not (Test-Path -LiteralPath $TerminalTemplateDir -PathType Container)) {
         (Join-Path $sourceTerminalDir 'MQL5\Logs'), (Join-Path $sourceTerminalDir 'MQL5\Files'),
         (Join-Path $sourceTerminalDir 'MQL5\Tester'), (Join-Path $sourceTerminalDir 'MQL5\Shared Projects'),
         (Join-Path $sourceTerminalDir 'MQL5\Scripts'), (Join-Path $sourceTerminalDir 'MQL5\Indicators'),
-        (Join-Path $sourceTerminalDir 'MQL5\Services'), (Join-Path $sourceTerminalDir 'MQL5\Libraries')
+        (Join-Path $sourceTerminalDir 'MQL5\Services'), (Join-Path $sourceTerminalDir 'MQL5\Libraries'),
+        (Join-Path $sourceTerminalDir 'Sounds'), (Join-Path $sourceTerminalDir 'Help')
     )
     $copyOutput = & robocopy.exe $sourceTerminalDir $TerminalTemplateDir /E /R:2 /W:1 /XD $excluded /NFL /NDL /NJH /NJS /NP 2>&1
     if ($LASTEXITCODE -ge 8) { throw "Salin folder program MT5 gagal (robocopy exit $LASTEXITCODE): $($copyOutput -join "`n")" }
@@ -206,9 +207,36 @@ $eaFiles = @(
 
 $templateExperts = Join-Path $TerminalTemplateDir 'MQL5\Experts'
 Remove-Item -LiteralPath $templateExperts -Recurse -Force -ErrorAction SilentlyContinue
-foreach ($unusedDir in @('MQL5\Scripts', 'MQL5\Indicators', 'MQL5\Services', 'MQL5\Libraries')) {
+foreach ($unusedDir in @('MQL5\Scripts', 'MQL5\Indicators', 'MQL5\Services', 'MQL5\Libraries', 'MQL5\Shared Projects', 'Sounds', 'Help', 'Tester')) {
     Remove-Item -LiteralPath (Join-Path $TerminalTemplateDir $unusedDir) -Recurse -Force -ErrorAction SilentlyContinue
 }
+$templateConfigDir = Join-Path $TerminalTemplateDir 'Config'
+New-Item -ItemType Directory -Path $templateConfigDir -Force | Out-Null
+$leanCommonIni = @"
+[Common]
+NewsEnable=0
+KeepPrivate=1
+ProxyEnable=0
+
+[Charts]
+MaxBars=5000
+SaveDeleted=0
+PrintColor=0
+
+[Events]
+Enable=0
+
+[Experts]
+AllowLiveTrading=1
+AllowDllImport=0
+Enabled=1
+Account=0
+Profile=0
+
+[Objects]
+ShowPropertiesOnCreate=0
+"@
+Set-Content -LiteralPath (Join-Path $templateConfigDir 'common.ini') -Value $leanCommonIni -Encoding utf8
 New-Item -ItemType Directory -Path $templateExperts -Force | Out-Null
 $followerTarget = Join-Path $templateExperts 'MT5FollowerCopyEA.ex5'
 $probeTarget = Join-Path $templateExperts 'Algentra\MT5LoginProbe.ex5'

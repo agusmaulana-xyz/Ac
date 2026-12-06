@@ -24,4 +24,10 @@ func TestParseChartInputs(t *testing.T) {
 	if inputs, ok := parseChartInputs("<expert>\r\nname=X\r\n</expert>"); !ok || len(inputs) != 0 {
 		t.Fatal("expert without inputs should be an empty list")
 	}
+	if !isBuiltinReporterChart("<chart>\r\n<expert>\r\nname=MT5FollowerCopyEA\r\n</expert>\r\n</chart>") {
+		t.Fatal("expected built-in reporter chart to be detected")
+	}
+	if isBuiltinReporterChart("<chart>\r\n<expert>\r\nname=CustomEA\r\n</expert>\r\n</chart>") {
+		t.Fatal("custom EA chart must not be treated as built-in reporter")
+	}
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -151,6 +152,106 @@ func (w *worker) prepareManagedEA(j job, token, terminalDir, name string, report
 		return fmt.Errorf("preset EA akun %d tidak dapat ditulis: %w", j.AccountID, err)
 	}
 	return nil
+}
+
+// prepareConsolidatedReporterChart attaches MT5FollowerCopyEA (DryRun=true,
+// report-only) as chart01.chr inside a Custom EA's terminal so balance, equity,
+// and trade history report to the portal without spawning a second terminal64.exe.
+func (w *worker) prepareConsolidatedReporterChart(j job, token, terminalDir, symbol string) error {
+	source := filepath.Join(w.cfg.projectRoot, "mt5", "experts", "MT5FollowerCopyEA.ex5")
+	if err := copyFile(source, filepath.Join(terminalDir, "MQL5", "Experts", "MT5FollowerCopyEA.ex5")); err != nil {
+		return fmt.Errorf("binary MT5FollowerCopyEA.ex5 tidak dapat dipasang: %w", err)
+	}
+	login := strconv.FormatInt(mustInt(j.Login), 10)
+	if login == "0" {
+		return fmt.Errorf("login akun %d harus berupa angka positif", j.AccountID)
+	}
+	copyAfter, err := w.copyAfter(j.AccountID)
+	if err != nil {
+		return err
+	}
+	followerSymbolMap := managedSymbolMap(j.FollowerSymbol)
+	if followerSymbolMap == "" {
+		path := filepath.Join(w.cfg.runtimeDir, "states", fmt.Sprintf("%d.gold-symbol", j.AccountID))
+		if raw, readErr := os.ReadFile(path); readErr == nil {
+			resolved := strings.TrimSpace(string(raw))
+			if resolved != "" && !forbiddenStartupSymbol(resolved) && !strings.ContainsAny(resolved, "\r\n,=") {
+				followerSymbolMap = "XAUUSD=" + resolved
+			}
+		}
+	}
+	if err := w.feed.Register(j.AccountID, login, j.Server, token, copyAfter); err != nil {
+		return err
+	}
+	if strings.TrimSpace(symbol) == "" {
+		symbol = "EURUSD"
+	}
+	chartDir := filepath.Join(terminalDir, "MQL5", "Profiles", "Charts", "Default")
+	if err := os.MkdirAll(chartDir, 0o700); err != nil {
+		return err
+	}
+	chartContent := strings.Join([]string{
+		"<chart>",
+		fmt.Sprintf("id=%d", 133000000000000000+j.AccountID),
+		"symbol=" + symbol,
+		"description=Algentra Reporter",
+		"period_type=0",
+		"period_size=1",
+		"digits=2",
+		"scale=4",
+		"mode=1",
+		"grid=0",
+		"volume=0",
+		"scroll=1",
+		"window_left=0",
+		"window_top=0",
+		"window_right=640",
+		"window_bottom=480",
+		"window_type=1",
+		"<window>",
+		"height=100.000000",
+		"objects=0",
+		"<indicator>",
+		"name=Main",
+		"path=",
+		"apply=1",
+		"show_data=1",
+		"reference=0",
+		"</indicator>",
+		"</window>",
+		"<expert>",
+		"name=MT5FollowerCopyEA",
+		`path=Experts\MT5FollowerCopyEA.ex5`,
+		"expertmode=33",
+		"<inputs>",
+		"ServerURL=http://" + w.cfg.FeedAddress,
+		"AccountToken=" + token,
+		"PollIntervalMs=1000",
+		"MagicNumber=880001",
+		"VolumeMultiplier=1.0",
+		"MaxEntryDeviationPercent=0.0",
+		"MaxSlippagePoints=20",
+		"SymbolSuffix=",
+		"SymbolMapCsv=" + followerSymbolMap,
+		"ManagedMode=true",
+		"ManagedFileBridge=true",
+		"BridgeChannel=" + strconv.FormatInt(j.AccountID, 10),
+		"DryRun=true",
+		"LotMode=" + j.ModeLot,
+		fmt.Sprintf("FixedLot=%.8f", j.FixedLot),
+		fmt.Sprintf("RatioLot=%.8f", j.RatioLot),
+		"MasterBalance=10000.0",
+		fmt.Sprintf("MaxLotPerOrder=%.8f", j.MaxLotPerOrder),
+		fmt.Sprintf("MaxLotTotal=%.8f", j.MaxLotTotal),
+		fmt.Sprintf("MaxOpenPositions=%d", j.MaxOpenPositions),
+		"ReverseDirection=false",
+		"</inputs>",
+		"</expert>",
+		"</chart>",
+		"",
+	}, "\r\n")
+	encoded := append([]byte{0xFF, 0xFE}, encodeUTF16(chartContent, binary.LittleEndian)...)
+	return writeAtomic(filepath.Join(chartDir, "chart01.chr"), encoded)
 }
 
 var customParamName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
