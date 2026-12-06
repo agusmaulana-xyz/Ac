@@ -149,6 +149,9 @@ func (w *worker) probeLogin(check loginCheck) (bool, string) {
 		startupSymbol, bootstrapFailure = w.bootstrapAccountSymbols(terminal, accountDir, bootstrapINI, login)
 		_ = os.Remove(bootstrapINI)
 		clearSavedCharts(accountDir)
+		// First-run terminal64.exe unpacks built-in MQL5 Examples during bootstrap;
+		// strip them again before the probe launch so MT5 runs MT5LoginProbe immediately.
+		stripUnusedMQL5Examples(accountDir)
 		if bootstrapFailure != "" {
 			message, _ := authFailureMessageForServer(bootstrapFailure, server)
 			return false, message
@@ -311,6 +314,8 @@ func stripUnusedMQL5Examples(accountDir string) {
 		filepath.Join("MQL5", "Indicators", "Examples"),
 		filepath.Join("MQL5", "Services", "Examples"),
 		filepath.Join("MQL5", "Experts", "Examples"),
+		filepath.Join("MQL5", "Experts", "Advisors"),
+		filepath.Join("MQL5", "Experts", "Free Robots"),
 	} {
 		_ = os.RemoveAll(filepath.Join(accountDir, rel))
 	}
