@@ -488,16 +488,24 @@ bool ResolveBrokerSymbol(const string requested, const string suffix, const stri
       string candidate = SymbolName(i, false);
       string candidate_upper = candidate;
       StringToUpper(candidate_upper);
+      string candidate_clean = candidate_upper;
+      while(StringLen(candidate_clean) > 0 && (StringGetCharacter(candidate_clean, 0) == '#' || StringGetCharacter(candidate_clean, 0) == '.' || StringGetCharacter(candidate_clean, 0) == '_'))
+         candidate_clean = StringSubstr(candidate_clean, 1);
+      string search_clean = search_upper;
+      while(StringLen(search_clean) > 0 && (StringGetCharacter(search_clean, 0) == '#' || StringGetCharacter(search_clean, 0) == '.' || StringGetCharacter(search_clean, 0) == '_'))
+         search_clean = StringSubstr(search_clean, 1);
+      if(StringFind(candidate_clean, "XAUUSD247") == 0)
+         continue;
       if(SymbolInfoInteger(candidate, SYMBOL_TRADE_MODE) == SYMBOL_TRADE_MODE_DISABLED)
          continue;
       string key = SymbolInfoString(candidate, SYMBOL_CURRENCY_BASE) + SymbolInfoString(candidate, SYMBOL_CURRENCY_PROFIT);
       StringToUpper(key);
-      bool related = (StringLen(key) >= 6 && StringFind(search_upper, key) == 0);
+      bool related = (StringLen(key) >= 6 && StringFind(search_clean, key) == 0);
       if(!related)
         {
-         int shorter = MathMin(StringLen(candidate_upper), StringLen(search_upper));
+         int shorter = MathMin(StringLen(candidate_clean), StringLen(search_clean));
          related = shorter >= 4 &&
-                   (StringFind(candidate_upper, search_upper) == 0 || StringFind(search_upper, candidate_upper) == 0);
+                   (StringFind(candidate_clean, search_clean) == 0 || StringFind(search_clean, candidate_clean) == 0);
         }
       if(!related)
          continue;
@@ -607,6 +615,7 @@ bool ResolveGoldChartSymbol(string &resolved)
    string best_upper = "";
    string suffix_upper = g_symbol_suffix;
    StringToUpper(suffix_upper);
+   int best_full_trade = 0;
    int best_data_rank = -1; // fresh quote > local/server M1 history > catalog only
    int best_history = 0;
    long best_quote_time = 0;
@@ -619,18 +628,25 @@ bool ResolveGoldChartSymbol(string &resolved)
       string candidate = SymbolName(i, false);
       string upper = candidate;
       StringToUpper(upper);
-      if(SymbolInfoInteger(candidate, SYMBOL_TRADE_MODE) == SYMBOL_TRADE_MODE_DISABLED ||
-         !SymbolSelect(candidate, true))
+      string clean = upper;
+      while(StringLen(clean) > 0 && (StringGetCharacter(clean, 0) == '#' || StringGetCharacter(clean, 0) == '.' || StringGetCharacter(clean, 0) == '_'))
+         clean = StringSubstr(clean, 1);
+      if(StringFind(clean, "XAUUSD247") == 0)
+         continue;
+      long trade_mode = SymbolInfoInteger(candidate, SYMBOL_TRADE_MODE);
+      if(trade_mode == SYMBOL_TRADE_MODE_DISABLED || !SymbolSelect(candidate, true))
          continue;
 
       string base_currency = SymbolInfoString(candidate, SYMBOL_CURRENCY_BASE);
       string profit_currency = SymbolInfoString(candidate, SYMBOL_CURRENCY_PROFIT);
       StringToUpper(base_currency);
       StringToUpper(profit_currency);
-      bool gold_candidate = StringSubstr(upper, 0, 6) == "XAUUSD" ||
+      bool gold_candidate = StringSubstr(clean, 0, 6) == "XAUUSD" ||
+                            clean == "GOLD" || StringFind(clean, "GOLD.") == 0 || StringFind(clean, "GOLD_") == 0 || (StringFind(clean, "GOLD") == 0 && StringLen(clean) <= 7) ||
                             (base_currency == "XAU" && profit_currency == "USD");
       if(!gold_candidate)
          continue;
+      int full_trade = (trade_mode == SYMBOL_TRADE_MODE_FULL) ? 1 : 0;
 
       // Request history so MT5 starts loading bars for variants that have not
       // been opened before. A bare catalog entry can exist without chart data.
@@ -646,16 +662,18 @@ bool ResolveGoldChartSymbol(string &resolved)
       if(server_now > 0 && quote_time < server_now - 30 * 60 * 1000)
          quote_time = 0;
 
-      bool has_xauusd_prefix = StringSubstr(upper, 0, 6) == "XAUUSD";
-      int suffix_length = has_xauusd_prefix ? StringLen(candidate) - 6 : StringLen(candidate);
+      bool has_xauusd_prefix = StringSubstr(clean, 0, 6) == "XAUUSD";
+      int suffix_length = has_xauusd_prefix ? StringLen(clean) - 6 : StringLen(clean);
       bool has_suffix = !has_xauusd_prefix || suffix_length > 0;
       bool user_pick = StringLen(suffix_upper) > 0 && StringLen(upper) > StringLen(suffix_upper) &&
                        StringSubstr(upper, StringLen(upper) - StringLen(suffix_upper)) == suffix_upper;
       int data_rank = quote_time > 0 ? 2 : (history > 0 ? 1 : 0);
-      bool better = best == "" || data_rank > best_data_rank;
-      if(!better && data_rank == best_data_rank)
+      bool better = best == "" || full_trade > best_full_trade;
+      if(!better && full_trade == best_full_trade)
         {
-         if(data_rank == 2 && quote_time != best_quote_time)
+         if(data_rank != best_data_rank)
+            better = data_rank > best_data_rank;
+         else if(data_rank == 2 && quote_time != best_quote_time)
             better = quote_time > best_quote_time;
          else if(history != best_history)
             better = history > best_history;
@@ -672,6 +690,7 @@ bool ResolveGoldChartSymbol(string &resolved)
         {
          best = candidate;
          best_upper = upper;
+         best_full_trade = full_trade;
          best_data_rank = data_rank;
          best_history = history;
          best_quote_time = quote_time;

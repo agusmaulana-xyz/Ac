@@ -57,6 +57,9 @@ func marketWatchSymbol(accountDir string, login int64) string {
 	if gold != "" {
 		return gold
 	}
+	if symbol := exportedBrokerSymbol(accountDir); symbol != "" {
+		return symbol
+	}
 	if symbol := selectedSymbol(accountDir, login); symbol != "" {
 		return symbol
 	}
@@ -66,7 +69,107 @@ func marketWatchSymbol(accountDir string, login int64) string {
 	if symbol := brokerCatalogSymbol(accountDir); symbol != "" {
 		return symbol
 	}
+	if symbol := profileChartSymbol(accountDir); symbol != "" {
+		return symbol
+	}
 	return other
+}
+
+func exportedBrokerSymbol(accountDir string) string {
+	symbols := readBrokerSymbolsFile(accountDir)
+	if len(symbols) == 0 {
+		return ""
+	}
+	var gold, preferred, other string
+	for _, sym := range symbols {
+		if forbiddenStartupSymbol(sym) || isHeaderNoiseSymbol(sym) {
+			continue
+		}
+		if isGoldSymbolName(sym) {
+			if gold == "" || len(sym) < len(gold) {
+				gold = sym
+			}
+		} else if isCommonStartupSymbol(sym) {
+			if preferred == "" {
+				preferred = sym
+			}
+		} else if other == "" {
+			other = sym
+		}
+	}
+	if gold != "" {
+		return gold
+	}
+	if preferred != "" {
+		return preferred
+	}
+	return other
+}
+
+func profileChartSymbol(accountDir string) string {
+	files, _ := filepath.Glob(filepath.Join(accountDir, "profiles", "charts", "*", "*.chr"))
+	var gold, preferred, other string
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			continue
+		}
+		text := decodePossibleUTF16(data)
+		for _, line := range strings.Split(text, "\n") {
+			line = strings.TrimSpace(strings.TrimRight(line, "\r"))
+			if !strings.HasPrefix(strings.ToLower(line), "symbol=") {
+				continue
+			}
+			sym := strings.TrimSpace(line[len("symbol="):])
+			if sym == "" || forbiddenStartupSymbol(sym) || isHeaderNoiseSymbol(sym) {
+				continue
+			}
+			if isGoldSymbolName(sym) {
+				if gold == "" || len(sym) < len(gold) {
+					gold = sym
+				}
+			} else if isCommonStartupSymbol(sym) {
+				if preferred == "" {
+					preferred = sym
+				}
+			} else if other == "" {
+				other = sym
+			}
+		}
+	}
+	if gold != "" {
+		return gold
+	}
+	if preferred != "" {
+		return preferred
+	}
+	return other
+}
+
+func decodePossibleUTF16(data []byte) string {
+	if len(data) >= 2 && data[0] == 0xFF && data[1] == 0xFE {
+		units := make([]uint16, 0, (len(data)-2)/2)
+		for i := 2; i+1 < len(data); i += 2 {
+			units = append(units, uint16(data[i])|uint16(data[i+1])<<8)
+		}
+		return string(utf16.Decode(units))
+	}
+	return strings.ReplaceAll(string(data), "\x00", "")
+}
+
+func isGoldSymbolName(symbol string) bool {
+	upper := strings.ToUpper(strings.TrimLeft(strings.TrimSpace(symbol), "#._"))
+	if strings.HasPrefix(upper, "XAUUSD247") {
+		return false
+	}
+	if strings.HasPrefix(upper, "XAUUSD") || strings.HasPrefix(upper, "XAU/USD") {
+		return true
+	}
+	if upper == "GOLD" || strings.HasPrefix(upper, "GOLD.") || strings.HasPrefix(upper, "GOLD_") ||
+		(strings.HasPrefix(upper, "GOLD") && len(upper) <= 7) {
+		return true
+	}
+	return false
 }
 
 // history contains per-symbol directories even while the broker sends no live
@@ -131,34 +234,53 @@ func isHeaderNoiseSymbol(token string) bool {
 }
 
 func symbolNames(data []byte) (gold, other string) {
-	if len(data) < 6 {
+	if len(data) < 4 {
 		return "", ""
 	}
-	units := make([]uint16, 0, len(data)/2)
-	for i := 4; i+1 < len(data); i += 2 {
-		units = append(units, uint16(data[i])|uint16(data[i+1])<<8)
-	}
 	preferred := ""
-	for _, token := range symbolTokenPattern.FindAllString(string(utf16.Decode(units)), -1) {
-		if forbiddenStartupSymbol(token) || isHeaderNoiseSymbol(token) {
-			continue
-		}
-		if !symbolTokenPattern.MatchString(token) || symbolTokenPattern.FindString(token) != token {
-			continue
-		}
-		upper := strings.ToUpper(token)
-		if strings.HasPrefix(upper, "XAUUSD") || upper == "GOLD" || strings.HasPrefix(upper, "GOLD.") || strings.HasPrefix(upper, "GOLD_") {
-			if gold == "" || len(token) < len(gold) {
-				gold = token
+	considerText := func(text string) {
+		for _, token := range symbolTokenPattern.FindAllString(text, -1) {
+			if forbiddenStartupSymbol(token) || isHeaderNoiseSymbol(token) {
+				continue
 			}
-		} else if isCommonStartupSymbol(token) {
-			if preferred == "" {
-				preferred = token
+			if !symbolTokenPattern.MatchString(token) || symbolTokenPattern.FindString(token) != token {
+				continue
 			}
-		} else if other == "" && len(token) <= 14 {
-			other = token
+			if isGoldSymbolName(token) {
+				if gold == "" || len(token) < len(gold) {
+					gold = token
+				}
+			} else if isCommonStartupSymbol(token) {
+				if preferred == "" {
+					preferred = token
+				}
+			} else if other == "" && len(token) <= 14 {
+				other = token
+			}
 		}
 	}
+	// Scan both even-aligned and odd-aligned UTF-16LE (MT5 binary structs can start
+	// strings on either alignment) plus raw ASCII runs (used in symbols.sel/raw).
+	for _, start := range []int{0, 1} {
+		if len(data) <= start+2 {
+			continue
+		}
+		units := make([]uint16, 0, (len(data)-start)/2)
+		for i := start; i+1 < len(data); i += 2 {
+			units = append(units, uint16(data[i])|uint16(data[i+1])<<8)
+		}
+		considerText(string(utf16.Decode(units)))
+	}
+	var asciiBuf strings.Builder
+	asciiBuf.Grow(len(data))
+	for _, b := range data {
+		if b >= 0x20 && b <= 0x7E {
+			asciiBuf.WriteByte(b)
+		} else {
+			asciiBuf.WriteByte(' ')
+		}
+	}
+	considerText(asciiBuf.String())
 	if preferred != "" {
 		return gold, preferred
 	}
@@ -166,11 +288,11 @@ func symbolNames(data []byte) (gold, other string) {
 }
 
 func isCommonStartupSymbol(symbol string) bool {
-	upper := strings.ToUpper(symbol)
+	upper := strings.ToUpper(strings.TrimLeft(strings.TrimSpace(symbol), "#._"))
 	for _, base := range []string{
 		"EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "NZDUSD", "USDCAD",
-		"EURJPY", "GBPJPY", "XAGUSD", "BTCUSD", "ETHUSD", "US30", "US500",
-		"NAS100", "GER40", "UK100", "JP225",
+		"EURJPY", "GBPJPY", "EURGBP", "XAGUSD", "BTCUSD", "ETHUSD", "US30", "US500",
+		"NAS100", "USTEC", "GER40", "UK100", "JP225", "USOIL", "WTI",
 	} {
 		if strings.HasPrefix(upper, base) {
 			return true
@@ -180,40 +302,60 @@ func isCommonStartupSymbol(symbol string) bool {
 }
 
 func selectedSymbol(accountDir string, login int64) string {
-	files, _ := filepath.Glob(filepath.Join(accountDir, "bases", "*", "symbols", fmt.Sprintf("selected-%d.dat", login)))
+	patterns := []string{
+		filepath.Join(accountDir, "bases", "*", "symbols", fmt.Sprintf("selected-%d.dat", login)),
+		filepath.Join(accountDir, "bases", "*", "symbols", "selected-*.dat"),
+		filepath.Join(accountDir, "bases", "*", "symbols", "symbols.sel"),
+	}
 	var fallback string
-	for _, file := range files {
-		data, err := os.ReadFile(file)
-		if err != nil {
-			continue
-		}
-		gold, other := symbolNames(data)
-		if gold != "" {
-			return gold
-		}
-		if fallback == "" {
-			fallback = other
+	for _, pattern := range patterns {
+		files, _ := filepath.Glob(pattern)
+		for _, file := range files {
+			data, err := os.ReadFile(file)
+			if err != nil {
+				continue
+			}
+			gold, other := symbolNames(data)
+			if gold != "" {
+				return gold
+			}
+			if fallback == "" {
+				fallback = other
+			}
 		}
 	}
 	return fallback
 }
 
-// symbols-*.dat is MT5's broker symbol catalog. Unlike tick folders, it is
-// populated when the terminal syncs the broker even if the market is closed.
+// brokerCatalogSymbol scans MT5's broker symbol catalog files (symbols-*.dat,
+// symbols.sel, symbols.raw) which are populated on sync even when markets are closed.
 func brokerCatalogSymbol(accountDir string) string {
-	files, _ := filepath.Glob(filepath.Join(accountDir, "bases", "*", "symbols", "symbols-*.dat"))
+	patterns := []string{
+		filepath.Join(accountDir, "bases", "*", "symbols", "symbols-*.dat"),
+		filepath.Join(accountDir, "bases", "*", "symbols", "symbols.sel"),
+		filepath.Join(accountDir, "bases", "*", "symbols", "symbols.raw"),
+		filepath.Join(accountDir, "bases", "*", "symbols", "*.dat"),
+	}
 	var gold, other string
-	for _, file := range files {
-		data, err := os.ReadFile(file)
-		if err != nil {
-			continue
-		}
-		candidateGold, candidateOther := symbolNames(data)
-		if candidateGold != "" && (gold == "" || len(candidateGold) < len(gold)) {
-			gold = candidateGold
-		}
-		if other == "" && candidateOther != "" {
-			other = candidateOther
+	seen := make(map[string]struct{})
+	for _, pattern := range patterns {
+		files, _ := filepath.Glob(pattern)
+		for _, file := range files {
+			if _, ok := seen[file]; ok {
+				continue
+			}
+			seen[file] = struct{}{}
+			data, err := os.ReadFile(file)
+			if err != nil {
+				continue
+			}
+			candidateGold, candidateOther := symbolNames(data)
+			if candidateGold != "" && (gold == "" || len(candidateGold) < len(gold)) {
+				gold = candidateGold
+			}
+			if other == "" && candidateOther != "" {
+				other = candidateOther
+			}
 		}
 	}
 	if gold != "" {
@@ -267,9 +409,9 @@ func (w *worker) bootstrapAccountSymbols(terminal, accountDir, iniPath string, l
 			if !authorized {
 				continue
 			}
-			// Wait for the broker symbol catalog; closed markets may never create
-			// tick folders, so a quote is not the completion signal.
-			syncDeadline := time.Now().Add(12 * time.Second)
+			// Wait for the broker symbol catalog; give MT5 enough time to finish
+			// "terminal synchronized" and flush broker symbol files.
+			syncDeadline := time.Now().Add(18 * time.Second)
 			for time.Now().Before(syncDeadline) && marketWatchSymbol(accountDir, login) == "" {
 				select {
 				case <-w.stop:
@@ -279,10 +421,14 @@ func (w *worker) bootstrapAccountSymbols(terminal, accountDir, iniPath string, l
 				case <-time.After(300 * time.Millisecond):
 				}
 			}
+			// Brief settle after sync so MT5 finishes writing bases\*\symbols before close.
+			if marketWatchSymbol(accountDir, login) == "" {
+				time.Sleep(2 * time.Second)
+			}
 			requestMT5Close(uint32(cmd.Process.Pid))
 			select {
 			case <-done:
-			case <-time.After(8 * time.Second):
+			case <-time.After(10 * time.Second):
 			}
 			return marketWatchSymbol(accountDir, login), ""
 		}

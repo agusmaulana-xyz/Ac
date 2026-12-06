@@ -156,11 +156,11 @@ func (w *worker) probeLogin(check loginCheck) (bool, string) {
 			message, _ := authFailureMessageForServer(bootstrapFailure, server)
 			return false, message
 		}
-		if startupSymbol == "" {
-			return false, "Login broker berhasil, tetapi MT5 belum menemukan simbol Market Watch yang tersedia. Coba lagi setelah terminal selesai menyinkronkan simbol."
-		}
+		// If bootstrap succeeded in authorizing but binary symbol files were not
+		// readable yet, proceed without a hardcoded Symbol= so MT5 opens its own
+		// default Market Watch symbol and MT5LoginProbe discovers every symbol live.
 	}
-	ini := strings.Join([]string{
+	startupLines := []string{
 		"[Common]",
 		"Login=" + strconv.FormatInt(login, 10),
 		"Password=" + check.BrokerPassword,
@@ -179,10 +179,12 @@ func (w *worker) probeLogin(check loginCheck) (bool, string) {
 		"[StartUp]",
 		`Expert=Algentra\MT5LoginProbe`,
 		"ExpertParameters=" + presetName,
-		"Symbol=" + startupSymbol,
-		"Period=M1",
-		"",
-	}, "\r\n")
+	}
+	if startupSymbol != "" {
+		startupLines = append(startupLines, "Symbol="+startupSymbol)
+	}
+	startupLines = append(startupLines, "Period=M1", "")
+	ini := strings.Join(startupLines, "\r\n")
 	if err := os.WriteFile(iniPath, []byte(ini), 0o600); err != nil {
 		return false, "Worker tidak dapat menulis konfigurasi startup terminal MT5."
 	}

@@ -80,6 +80,19 @@ void WriteStatus(const bool ready, const bool valid, const string message)
    WriteStatusToFile(ProbeStatusFileName, ready, valid, message, true);
   }
 
+string StripSymbolPrefix(string upper)
+  {
+   while(StringLen(upper) > 0)
+     {
+      ushort ch = StringGetCharacter(upper, 0);
+      if(ch == '#' || ch == '.' || ch == '_')
+         upper = StringSubstr(upper, 1);
+      else
+         break;
+     }
+   return upper;
+  }
+
 bool ResolveGoldSymbol(string &resolved)
   {
    resolved = "";
@@ -87,6 +100,7 @@ bool ResolveGoldSymbol(string &resolved)
    string best_upper = "";
    long best_quote_time = 0;
    int best_history = 0; // 1 when the broker actually serves M1 bars for this symbol
+   int best_full_trade = 0; // 1 when SYMBOL_TRADE_MODE_FULL (beats CLOSEONLY bare placeholders like XAUUSD vs XAUUSDm)
    int best_exact_rank = 0;
    int best_suffix_length = 2147483647;
    int best_data_rank = -1; // fresh quote > local/server M1 history > catalog only
@@ -96,19 +110,22 @@ bool ResolveGoldSymbol(string &resolved)
       string candidate = SymbolName(i, false);
       string upper = candidate;
       StringToUpper(upper);
-      if(StringFind(upper, "XAUUSD247") == 0)
+      string clean = StripSymbolPrefix(upper);
+      if(StringFind(clean, "XAUUSD247") == 0)
          continue;
-      if(SymbolInfoInteger(candidate, SYMBOL_TRADE_MODE) == SYMBOL_TRADE_MODE_DISABLED ||
-         !SymbolSelect(candidate, true))
+      long trade_mode = SymbolInfoInteger(candidate, SYMBOL_TRADE_MODE);
+      if(trade_mode == SYMBOL_TRADE_MODE_DISABLED || !SymbolSelect(candidate, true))
          continue;
       string base_currency = SymbolInfoString(candidate, SYMBOL_CURRENCY_BASE);
       string profit_currency = SymbolInfoString(candidate, SYMBOL_CURRENCY_PROFIT);
       StringToUpper(base_currency);
       StringToUpper(profit_currency);
-      bool gold_candidate = (StringLen(candidate) >= 6 && StringSubstr(upper, 0, 6) == "XAUUSD") ||
+      bool gold_candidate = (StringLen(clean) >= 6 && StringSubstr(clean, 0, 6) == "XAUUSD") ||
+                           (clean == "GOLD" || StringFind(clean, "GOLD.") == 0 || StringFind(clean, "GOLD_") == 0 || (StringFind(clean, "GOLD") == 0 && StringLen(clean) <= 7)) ||
                            (base_currency == "XAU" && profit_currency == "USD");
       if(!gold_candidate)
          continue;
+      int full_trade = (trade_mode == SYMBOL_TRADE_MODE_FULL) ? 1 : 0;
       MqlTick tick;
       long quote_time = 0;
       if(SymbolInfoTick(candidate, tick) && tick.bid > 0.0 && tick.ask > 0.0)
@@ -118,8 +135,8 @@ bool ResolveGoldSymbol(string &resolved)
       // and then a broker suffix instead of preferring an inactive bare symbol.
       if(server_now > 0 && quote_time < server_now - 30 * 60 * 1000)
          quote_time = 0;
-      bool has_xauusd_prefix = StringSubstr(upper, 0, 6) == "XAUUSD";
-      int suffix_length = has_xauusd_prefix ? StringLen(candidate) - 6 : StringLen(candidate);
+      bool has_xauusd_prefix = StringSubstr(clean, 0, 6) == "XAUUSD";
+      int suffix_length = has_xauusd_prefix ? StringLen(clean) - 6 : StringLen(clean);
       // When no quote/history is available yet, prefer the broker's suffixed
       // instrument over a bare catalog placeholder such as XAUUSD.
       int exact_rank = suffix_length == 0 ? 0 : 1;
@@ -127,10 +144,12 @@ bool ResolveGoldSymbol(string &resolved)
       // strongest evidence of the active account instrument; history is next.
       int history = SeriesInfoInteger(candidate, PERIOD_M1, SERIES_BARS_COUNT) > 0 ? 1 : 0;
       int data_rank = quote_time > 0 ? 2 : (history > 0 ? 1 : 0);
-      bool better = best == "" || data_rank > best_data_rank;
-      if(!better && data_rank == best_data_rank)
+      bool better = best == "" || full_trade > best_full_trade;
+      if(!better && full_trade == best_full_trade)
         {
-         if(data_rank == 2 && quote_time != best_quote_time)
+         if(data_rank != best_data_rank)
+            better = data_rank > best_data_rank;
+         else if(data_rank == 2 && quote_time != best_quote_time)
             better = quote_time > best_quote_time;
          else if(history != best_history)
             better = history > best_history;
@@ -145,6 +164,7 @@ bool ResolveGoldSymbol(string &resolved)
         {
          best = candidate;
          best_upper = upper;
+         best_full_trade = full_trade;
          best_data_rank = data_rank;
          best_history = history;
          best_quote_time = quote_time;
@@ -156,6 +176,37 @@ bool ResolveGoldSymbol(string &resolved)
       return false;
    resolved = best;
    return true;
+  }
+
+bool ResolveAnyTradableSymbol(string &resolved)
+  {
+   resolved = "";
+   string fallback = "";
+   int symbols_total = SymbolsTotal(false);
+   for(int i = 0; i < symbols_total; i++)
+     {
+      string candidate = SymbolName(i, false);
+      string upper = candidate;
+      StringToUpper(upper);
+      if(StringFind(StripSymbolPrefix(upper), "XAUUSD247") == 0)
+         continue;
+      long trade_mode = SymbolInfoInteger(candidate, SYMBOL_TRADE_MODE);
+      if(trade_mode == SYMBOL_TRADE_MODE_DISABLED || !SymbolSelect(candidate, true))
+         continue;
+      if(trade_mode == SYMBOL_TRADE_MODE_FULL)
+        {
+         resolved = candidate;
+         return true;
+        }
+      if(fallback == "")
+         fallback = candidate;
+     }
+   if(fallback != "" && SymbolSelect(fallback, true))
+     {
+      resolved = fallback;
+      return true;
+     }
+   return false;
   }
 
 void KeepSingleProbeChart()
@@ -292,13 +343,16 @@ void OnTimer()
      }
    if(g_probe_gold_symbol == "")
      {
-      WriteStatus(false, false, "Login broker berhasil; sedang memilih simbol gold yang didukung akun.");
+      WriteStatus(false, false, "Login broker berhasil; sedang memilih simbol yang didukung akun.");
       if(!ResolveGoldSymbol(g_probe_gold_symbol))
         {
-         WriteStatus(true, false, "Login berhasil, tetapi simbol gold XAUUSD tidak ditemukan pada daftar simbol akun.");
-         return;
+         if(!ResolveAnyTradableSymbol(g_probe_gold_symbol))
+           {
+            WriteStatus(true, false, "Login berhasil, tetapi tidak ada simbol tradable yang ditemukan pada akun ini.");
+            return;
+           }
         }
-      Print("[MT5LoginProbe] simbol gold akun terpilih saat login: ", g_probe_gold_symbol);
+      Print("[MT5LoginProbe] simbol akun terpilih saat login: ", g_probe_gold_symbol);
      }
    if(_Symbol != g_probe_gold_symbol || _Period != PERIOD_M1)
      {
