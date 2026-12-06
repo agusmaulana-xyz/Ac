@@ -224,16 +224,19 @@ func writeManagedStartup(path string, j job, expertName, presetName, startupServ
 }
 
 func (w *worker) removeStartupConfigAfterLaunch(c *child) {
-	// MT5 reads its custom startup INI during launch. The password is removed
-	// shortly afterwards and is never placed in the terminal command line or EA preset.
-	timer := time.NewTimer(3 * time.Second)
+	// MT5 reads its custom startup INI during launch. On smaller VPS nodes,
+	// terminal64.exe may take 10-20s to initialize before opening /config:...;
+	// keep the file for 30s (or until process exit) so MT5 never hits "cannot load config".
+	timer := time.NewTimer(30 * time.Second)
 	defer timer.Stop()
 	select {
 	case <-timer.C:
-		if c.startupINI != "" {
-			if err := os.Remove(c.startupINI); err != nil && !os.IsNotExist(err) {
-				log.Printf("startup config akun %d tidak dapat dibersihkan: %v", c.accountID, err)
-			}
+	case <-c.stopped:
+	case <-w.stop:
+	}
+	if c.startupINI != "" {
+		if err := os.Remove(c.startupINI); err != nil && !os.IsNotExist(err) {
+			log.Printf("startup config akun %d tidak dapat dibersihkan: %v", c.accountID, err)
 		}
 	}
 }

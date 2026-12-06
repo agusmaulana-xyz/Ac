@@ -527,6 +527,7 @@ func (w *worker) makeJobConfig(j job, reporter bool) (string, string, string, er
 		w.feed.Unregister(j.AccountID)
 		return "", "", "", errors.New("salinan terminal follower tidak lengkap")
 	}
+	stripUnusedMQL5Examples(accountDir)
 	clearSavedCharts(accountDir)
 	if err := enableAutoTrading(accountDir); err != nil {
 		w.feed.Unregister(j.AccountID)
@@ -584,6 +585,9 @@ func (w *worker) makeJobConfig(j job, reporter bool) (string, string, string, er
 	}
 	if startupSymbol == "" {
 		startupSymbol = w.knownAccountSymbol(j.AccountID, mustInt(j.Login), accountDir)
+	}
+	if startupSymbol == "" && strings.TrimSpace(j.CustomEASymbol) != "" && !forbiddenStartupSymbol(j.CustomEASymbol) {
+		startupSymbol = strings.TrimSpace(j.CustomEASymbol)
 	}
 	if startupSymbol == "" {
 		startupSymbol = "EURUSD"
