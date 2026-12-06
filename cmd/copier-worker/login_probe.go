@@ -310,9 +310,9 @@ func dirExists(path string) bool {
 // 100+ sample scripts/indicators before running MT5LoginProbe.
 func stripUnusedMQL5Examples(accountDir string) {
 	for _, rel := range []string{
-		filepath.Join("MQL5", "Scripts", "Examples"),
-		filepath.Join("MQL5", "Indicators", "Examples"),
-		filepath.Join("MQL5", "Services", "Examples"),
+		filepath.Join("MQL5", "Scripts"),
+		filepath.Join("MQL5", "Indicators"),
+		filepath.Join("MQL5", "Services"),
 		filepath.Join("MQL5", "Experts", "Examples"),
 		filepath.Join("MQL5", "Experts", "Advisors"),
 		filepath.Join("MQL5", "Experts", "Free Robots"),

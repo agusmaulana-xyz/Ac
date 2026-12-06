@@ -206,7 +206,7 @@ $eaFiles = @(
 
 $templateExperts = Join-Path $TerminalTemplateDir 'MQL5\Experts'
 Remove-Item -LiteralPath $templateExperts -Recurse -Force -ErrorAction SilentlyContinue
-foreach ($unusedDir in @('MQL5\Scripts\Examples', 'MQL5\Indicators\Examples', 'MQL5\Services\Examples')) {
+foreach ($unusedDir in @('MQL5\Scripts', 'MQL5\Indicators', 'MQL5\Services')) {
     Remove-Item -LiteralPath (Join-Path $TerminalTemplateDir $unusedDir) -Recurse -Force -ErrorAction SilentlyContinue
 }
 New-Item -ItemType Directory -Path $templateExperts -Force | Out-Null
