@@ -213,50 +213,52 @@ func execTerminal(terminal, dir, iniPath string, env []string) (*exec.Cmd, <-cha
 // no chart symbol), waits for the broker to authorize and sync, then closes it
 // normally. MT5 only saves the Market Watch list (selected-<login>.dat) and the
 // quoted symbol folders on a normal close, never when the process is killed.
-func (w *worker) bootstrapAccountSymbols(terminal, accountDir, iniPath string, login int64) string {
+func (w *worker) bootstrapAccountSymbols(terminal, accountDir, iniPath string, login int64) (string, string) {
 	offsets := logOffsets(accountDir)
 	cmd, done := execTerminal(terminal, accountDir, iniPath, w.cleanEnvironment(false))
 	if cmd == nil {
-		return ""
+		return "", ""
 	}
 	defer w.killTerminalsIn(accountDir)
-	deadline := time.After(60 * time.Second)
-	tick := time.NewTicker(time.Second)
+	deadline := time.After(45 * time.Second)
+	tick := time.NewTicker(300 * time.Millisecond)
 	defer tick.Stop()
 	for {
 		select {
 		case <-w.stop:
-			return ""
+			return "", ""
 		case <-done:
-			return marketWatchSymbol(accountDir, login)
+			_, failure := scanAuthLog(accountDir, offsets, login)
+			return marketWatchSymbol(accountDir, login), failure
 		case <-deadline:
-			return marketWatchSymbol(accountDir, login)
+			_, failure := scanAuthLog(accountDir, offsets, login)
+			return marketWatchSymbol(accountDir, login), failure
 		case <-tick.C:
 			authorized, failure := scanAuthLog(accountDir, offsets, login)
 			if failure != "" {
-				return ""
+				return "", failure
 			}
 			if !authorized {
 				continue
 			}
 			// Wait for the broker symbol catalog; closed markets may never create
 			// tick folders, so a quote is not the completion signal.
-			syncDeadline := time.Now().Add(20 * time.Second)
+			syncDeadline := time.Now().Add(12 * time.Second)
 			for time.Now().Before(syncDeadline) && marketWatchSymbol(accountDir, login) == "" {
 				select {
 				case <-w.stop:
-					return ""
+					return "", ""
 				case <-done:
-					return marketWatchSymbol(accountDir, login)
-				case <-time.After(time.Second):
+					return marketWatchSymbol(accountDir, login), ""
+				case <-time.After(300 * time.Millisecond):
 				}
 			}
 			requestMT5Close(uint32(cmd.Process.Pid))
 			select {
 			case <-done:
-			case <-time.After(15 * time.Second):
+			case <-time.After(8 * time.Second):
 			}
-			return marketWatchSymbol(accountDir, login)
+			return marketWatchSymbol(accountDir, login), ""
 		}
 	}
 }

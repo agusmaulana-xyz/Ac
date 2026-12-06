@@ -188,7 +188,7 @@ func loadConfig(path string) (config, error) {
 	cfg.masterConfig = resolve(cfg.configDir, cfg.MasterConfig)
 	cfg.templateDir = resolve(cfg.configDir, cfg.TerminalTemplateDir)
 	cfg.runtimeDir = resolve(cfg.configDir, cfg.RuntimeDir)
-	cfg.PollSeconds = clamp(cfg.PollSeconds, 1, 60, 5)
+	cfg.PollSeconds = clamp(cfg.PollSeconds, 1, 60, 2)
 	cfg.HeartbeatTimeoutSecond = clamp(cfg.HeartbeatTimeoutSecond, 15, 180, 45)
 	cfg.projectRoot = findProjectRoot(absolute)
 	if strings.TrimSpace(cfg.ProjectRoot) != "" {

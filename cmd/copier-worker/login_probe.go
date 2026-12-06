@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	probeTimeout    = 150 * time.Second
+	probeTimeout    = 90 * time.Second
 	probeStatusFile = "algentra-login-probe.json"
 )
 
@@ -144,9 +144,14 @@ func (w *worker) probeLogin(check loginCheck) (bool, string) {
 		if err := os.WriteFile(bootstrapINI, []byte(bootstrap), 0o600); err != nil {
 			return false, "Worker tidak dapat menulis konfigurasi startup terminal MT5."
 		}
-		startupSymbol = w.bootstrapAccountSymbols(terminal, accountDir, bootstrapINI, login)
+		var bootstrapFailure string
+		startupSymbol, bootstrapFailure = w.bootstrapAccountSymbols(terminal, accountDir, bootstrapINI, login)
 		_ = os.Remove(bootstrapINI)
 		clearSavedCharts(accountDir)
+		if bootstrapFailure != "" {
+			message, _ := authFailureMessageForServer(bootstrapFailure, server)
+			return false, message
+		}
 		if startupSymbol == "" {
 			return false, "Login broker berhasil, tetapi MT5 belum menemukan simbol Market Watch yang tersedia. Coba lagi setelah terminal selesai menyinkronkan simbol."
 		}
@@ -198,14 +203,14 @@ func (w *worker) probeLogin(check loginCheck) (bool, string) {
 	exited := false
 	defer func() {
 		if !exited {
-			_ = stopChildProcess(cmd, done, 10*time.Second)
+			_ = stopChildProcess(cmd, done, 4*time.Second)
 		}
 		w.killTerminalsIn(accountDir)
 	}()
 
 	deadline := time.NewTimer(probeTimeout)
 	defer deadline.Stop()
-	tick := time.NewTicker(time.Second)
+	tick := time.NewTicker(300 * time.Millisecond)
 	defer tick.Stop()
 
 	var last probeStatus
@@ -246,7 +251,7 @@ func (w *worker) probeLogin(check loginCheck) (bool, string) {
 			case seen && last.Message != "" && !strings.Contains(strings.ToLower(last.Message), "menunggu koneksi broker"):
 				return false, last.Message
 			default:
-				return false, "Terminal MT5 terbuka tetapi tidak pernah mencoba login ke broker dalam 150 detik. Periksa nama server dan konfigurasi startup terminal."
+				return false, "Terminal MT5 terbuka tetapi tidak pernah mencoba login ke broker dalam 90 detik. Periksa nama server dan konfigurasi startup terminal."
 			}
 		case <-tick.C:
 		}
@@ -260,7 +265,7 @@ func (w *worker) probeLogin(check loginCheck) (bool, string) {
 				return w.validateProbeResult(status, login, server, loginServer, check.AccountID)
 			}
 		}
-		if n%3 == 2 {
+		if n%2 == 1 {
 			if _, reason := scanAuthLog(accountDir, offsets, login); reason != "" {
 				if message, definitive := authFailureMessageForServer(reason, server); definitive {
 					return false, message

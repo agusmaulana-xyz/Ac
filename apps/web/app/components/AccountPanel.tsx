@@ -393,11 +393,28 @@ function ManagedAccountCard({
   const [identityServerText, setIdentityServerText] = useState(account.server);
   const [identityServerSearchMessage, setIdentityServerSearchMessage] = useState("");
   const [identityServerSearchBusy, setIdentityServerSearchBusy] = useState(false);
+  const [overlayDismissed, setOverlayDismissed] = useState(false);
+  const [checkElapsedSec, setCheckElapsedSec] = useState(0);
   const profile: ManagedCopy = account.managed_copy ?? {
     configured: false,
     active: false,
     status: "SETUP_REQUIRED",
   };
+
+  const isCheckingLogin = saveWaitingForLogin || profile.login_status === "CHECKING";
+
+  useEffect(() => {
+    if (!isCheckingLogin) {
+      setCheckElapsedSec(0);
+      setOverlayDismissed(false);
+      return;
+    }
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      setCheckElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isCheckingLogin]);
 
   useEffect(() => {
     if (!saveWaitingForLogin && profile.login_status !== "CHECKING") return;
@@ -410,15 +427,16 @@ function ManagedAccountCard({
         const current = accounts.find((item) => item.id === account.id)?.managed_copy;
         if (current?.login_status && current.login_status !== "CHECKING") {
           setSaveWaitingForLogin(false);
+          setOverlayDismissed(false);
           onReloadRef.current();
           return;
         }
       } catch {
-        // Keep the progress overlay visible while the status endpoint is unavailable.
+        // Keep the progress indicator active while the status endpoint is unavailable.
       }
-      if (!cancelled) timer = setTimeout(checkLogin, 5000);
+      if (!cancelled) timer = setTimeout(checkLogin, 1500);
     };
-    timer = setTimeout(checkLogin, 1500);
+    timer = setTimeout(checkLogin, 800);
     return () => { cancelled = true; clearTimeout(timer); };
   }, [account.id, profile.login_status, saveWaitingForLogin]);
   const detail = `Dikelola server · ${account.login} · ${account.server} · ${plan.name}`;
@@ -559,6 +577,7 @@ function ManagedAccountCard({
       data[key] = Number(data[key]) as unknown as FormDataEntryValue;
     }
     setSaveSettingsBusy(true);
+    setOverlayDismissed(false);
     try {
       await apiRequest(`mt5/accounts/${account.id}/managed-copy`, {
         method: "PUT",
@@ -699,7 +718,15 @@ function ManagedAccountCard({
     !profile.configured ||
     (!profile.active &&
       (!managedWorkerReady || profile.login_status !== "VALID"));
-  const showSaveProgress = saveSettingsBusy || saveWaitingForLogin || profile.login_status === "CHECKING";
+  const showSaveProgress = saveSettingsBusy || (isCheckingLogin && !overlayDismissed);
+  const checkStageText = saveSettingsBusy
+    ? "Pengaturan sedang disimpan dan pemeriksaan terminal sedang disiapkan."
+    : checkElapsedSec < 5
+      ? "Menghubungi worker MT5 dan menyiapkan terminal…"
+      : checkElapsedSec < 20
+        ? "Menyambungkan ke server broker dan memverifikasi kredensial…"
+        : "Menyinkronkan simbol & data akun broker (biasanya selesai dalam 15–60 detik)…";
+  const elapsedLabel = `${String(Math.floor(checkElapsedSec / 60)).padStart(2, "0")}:${String(checkElapsedSec % 60).padStart(2, "0")}`;
 
   return (
     <article className="card">
@@ -943,10 +970,22 @@ function ManagedAccountCard({
             </div>
             <span className="app-loading__spinner" aria-hidden="true" />
             <h3>{saveSettingsBusy ? "Menyimpan pengaturan" : "Memeriksa login broker"}</h3>
-            <p className="managed-save-progress__description">{saveSettingsBusy
-              ? "Pengaturan sedang disimpan dan pemeriksaan terminal sedang disiapkan."
-              : "Login broker dan kesiapan terminal MT5 sedang diperiksa. Estimasi waktu 2–5 menit."}</p>
-            {saveWaitingForLogin || profile.login_status === "CHECKING" ? <span className="app-loading__hint">Halaman akan diperbarui setelah pemeriksaan selesai.</span> : null}
+            <p className="managed-save-progress__description">{checkStageText}</p>
+            {isCheckingLogin ? (
+              <>
+                <span className="app-loading__hint">
+                  Waktu berjalan: {elapsedLabel} · Status diperbarui otomatis tiap 1,5 detik.
+                </span>
+                <button
+                  type="button"
+                  className="secondary"
+                  style={{ marginTop: "12px" }}
+                  onClick={() => setOverlayDismissed(true)}
+                >
+                  Lanjutkan di latar belakang
+                </button>
+              </>
+            ) : null}
           </div>
         </div>,
         loaderPortalRoot,
