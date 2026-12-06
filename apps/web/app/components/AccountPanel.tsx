@@ -795,6 +795,43 @@ function ManagedAccountCard({
         : "Menyinkronkan simbol & data akun broker (biasanya selesai dalam 15–60 detik)…";
   const elapsedLabel = `${String(Math.floor(checkElapsedSec / 60)).padStart(2, "0")}:${String(checkElapsedSec % 60).padStart(2, "0")}`;
 
+  const isCustomEA = account.ea_mode === "CUSTOM";
+  const eaWantsRun = isCustomEA ? !account.custom_ea_paused : Boolean(profile.active);
+  const eaIndicator = (() => {
+    if (!eaWantsRun) {
+      return {
+        tone: "paused",
+        label: "EA Dijeda",
+        detail: isCustomEA
+          ? "Pilih pair & atur parameter, lalu klik Jalankan EA."
+          : "EA server sedang dijeda.",
+      };
+    }
+    if (profile.status === "RUNNING") {
+      return {
+        tone: "running",
+        label: "EA Aktif & Berjalan",
+        detail: isCustomEA
+          ? `${account.custom_ea_name || "Expert Advisor"}${account.custom_ea_symbol ? ` · Pair ${account.custom_ea_symbol}` : ""} · Terminal MT5 aktif`
+          : "EA Server aktif & tersambung ke terminal MT5",
+      };
+    }
+    if (profile.status === "ERROR" || profile.status === "OFFLINE" || profile.status === "STOPPED") {
+      return {
+        tone: "error",
+        label: "EA Terhenti / Kendala",
+        detail: profile.status_message || "Worker sedang memulihkan koneksi terminal MT5.",
+      };
+    }
+    return {
+      tone: "starting",
+      label: "Menyalakan EA…",
+      detail: isCustomEA
+        ? `Menyiapkan ${account.custom_ea_name || "Expert Advisor"}${account.custom_ea_symbol ? ` pada pair ${account.custom_ea_symbol}` : ""} di terminal MT5…`
+        : "Menghubungkan EA Server ke terminal MT5…",
+    };
+  })();
+
   return (
     <article className="card">
       <h3>{account.label}</h3>
@@ -858,6 +895,13 @@ function ManagedAccountCard({
           <span className={`account-ea-badge${account.ea_mode === "CUSTOM" ? " account-ea-badge--custom" : ""}`}>
             {account.ea_mode === "CUSTOM" ? "EA sendiri" : "EA server"}
           </span>
+        </div>
+        <div className={`account-ea-live account-ea-live--${eaIndicator.tone}`} role="status" aria-live="polite">
+          <span className="account-ea-live__dot" aria-hidden="true" />
+          <div className="account-ea-live__body">
+            <strong>{eaIndicator.label}</strong>
+            <span>{eaIndicator.detail}</span>
+          </div>
         </div>
         <p className="account-ea-note">
           {account.ea_mode === "CUSTOM"
