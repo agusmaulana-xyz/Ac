@@ -156,11 +156,11 @@ func (w *worker) probeLogin(check loginCheck) (bool, string) {
 			message, _ := authFailureMessageForServer(bootstrapFailure, server)
 			return false, message
 		}
-		// If bootstrap succeeded in authorizing but binary symbol files were not
-		// readable yet, proceed without a hardcoded Symbol= so MT5 opens its own
-		// default Market Watch symbol and MT5LoginProbe discovers every symbol live.
+		if startupSymbol == "" {
+			startupSymbol = "EURUSD"
+		}
 	}
-	startupLines := []string{
+	ini := strings.Join([]string{
 		"[Common]",
 		"Login=" + strconv.FormatInt(login, 10),
 		"Password=" + check.BrokerPassword,
@@ -179,12 +179,10 @@ func (w *worker) probeLogin(check loginCheck) (bool, string) {
 		"[StartUp]",
 		`Expert=Algentra\MT5LoginProbe`,
 		"ExpertParameters=" + presetName,
-	}
-	if startupSymbol != "" {
-		startupLines = append(startupLines, "Symbol="+startupSymbol)
-	}
-	startupLines = append(startupLines, "Period=M1", "")
-	ini := strings.Join(startupLines, "\r\n")
+		"Symbol=" + startupSymbol,
+		"Period=M1",
+		"",
+	}, "\r\n")
 	if err := os.WriteFile(iniPath, []byte(ini), 0o600); err != nil {
 		return false, "Worker tidak dapat menulis konfigurasi startup terminal MT5."
 	}
@@ -612,6 +610,37 @@ func scanAuthLog(dir string, offsets map[string]int64, login int64) (authorized 
 		}
 	}
 	return authorized, failure
+}
+
+// scanTerminalSynchronized returns true once MT5 logs "terminal synchronized with"
+// for the given login, meaning all broker symbols and account history have synced.
+func scanTerminalSynchronized(dir string, offsets map[string]int64, login int64) bool {
+	files, _ := filepath.Glob(filepath.Join(dir, "logs", "*.log"))
+	needle := "'" + strconv.FormatInt(login, 10) + "'"
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		start := offsets[f]
+		if start < 0 || start > int64(len(data)) {
+			start = 0
+		}
+		data = data[start&^1:]
+		units := make([]uint16, 0, len(data)/2)
+		for i := 0; i+1 < len(data); i += 2 {
+			units = append(units, uint16(data[i])|uint16(data[i+1])<<8)
+		}
+		for _, line := range strings.Split(string(utf16.Decode(units)), "\n") {
+			if !strings.Contains(line, needle) {
+				continue
+			}
+			if strings.Contains(strings.ToLower(line), "terminal synchronized") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func authFailureMessage(reason string) (string, bool) {

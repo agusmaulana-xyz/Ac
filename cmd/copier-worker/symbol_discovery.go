@@ -388,7 +388,7 @@ func (w *worker) bootstrapAccountSymbols(terminal, accountDir, iniPath string, l
 		return "", ""
 	}
 	defer w.killTerminalsIn(accountDir)
-	deadline := time.After(45 * time.Second)
+	deadline := time.After(60 * time.Second)
 	tick := time.NewTicker(300 * time.Millisecond)
 	defer tick.Stop()
 	for {
@@ -409,10 +409,12 @@ func (w *worker) bootstrapAccountSymbols(terminal, accountDir, iniPath string, l
 			if !authorized {
 				continue
 			}
-			// Wait for the broker symbol catalog; give MT5 enough time to finish
-			// "terminal synchronized" and flush broker symbol files.
-			syncDeadline := time.Now().Add(18 * time.Second)
-			for time.Now().Before(syncDeadline) && marketWatchSymbol(accountDir, login) == "" {
+			// Wait until MT5 finishes "terminal synchronized" (even on accounts with
+			// large deal history) or broker symbol files appear on disk.
+			syncDeadline := time.Now().Add(45 * time.Second)
+			for time.Now().Before(syncDeadline) &&
+				!scanTerminalSynchronized(accountDir, offsets, login) &&
+				marketWatchSymbol(accountDir, login) == "" {
 				select {
 				case <-w.stop:
 					return "", ""
@@ -421,14 +423,12 @@ func (w *worker) bootstrapAccountSymbols(terminal, accountDir, iniPath string, l
 				case <-time.After(300 * time.Millisecond):
 				}
 			}
-			// Brief settle after sync so MT5 finishes writing bases\*\symbols before close.
-			if marketWatchSymbol(accountDir, login) == "" {
-				time.Sleep(2 * time.Second)
-			}
+			// Brief settle so MT5 flushes selected-<login>.dat & symbols-<login>.dat cleanly on close.
+			time.Sleep(1500 * time.Millisecond)
 			requestMT5Close(uint32(cmd.Process.Pid))
 			select {
 			case <-done:
-			case <-time.After(10 * time.Second):
+			case <-time.After(12 * time.Second):
 			}
 			return marketWatchSymbol(accountDir, login), ""
 		}
