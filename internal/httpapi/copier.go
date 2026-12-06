@@ -404,7 +404,7 @@ func (api copierAPI) jobs(w http.ResponseWriter, r *http.Request) {
 	       COALESCE(a.custom_ea_symbol, ''), CASE WHEN a.broker_symbols IS NOT NULL AND length(a.broker_symbols) > 2 THEN 1 ELSE 0 END
 		FROM managed_copy_profiles AS p
 		JOIN mt5_accounts AS a ON a.id = p.account_id
-		WHERE (p.active = TRUE OR (a.ea_mode = 'CUSTOM' AND p.login_status = 'VALID'))
+		WHERE ((COALESCE(a.ea_mode, 'SERVER') != 'CUSTOM' AND p.active = TRUE) OR (a.ea_mode = 'CUSTOM' AND p.login_status = 'VALID'))
 		  AND a.execution_mode = 'MANAGED'
 		  AND (a.rental_expires_at IS NULL OR a.rental_expires_at > $1)
 		ORDER BY a.id ASC

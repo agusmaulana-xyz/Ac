@@ -687,17 +687,48 @@ func (w *worker) syncOnce() error {
 	for _, id := range response.ManagedIDs {
 		managed[id] = struct{}{}
 	}
+	activeTerminalIDs := make(map[int64]bool, len(desired))
+	for id, j := range desired {
+		if strings.EqualFold(j.EAMode, "CUSTOM") && j.CustomEAPaused {
+			continue
+		}
+		activeTerminalIDs[id] = true
+	}
 	if entries, err := os.ReadDir(filepath.Join(w.cfg.runtimeDir, "terminals")); err == nil {
 		for _, entry := range entries {
-			if entry.Name() == probeDirName {
+			if !entry.IsDir() || entry.Name() == probeDirName {
 				continue
 			}
-			id, parseErr := parsePositive(strings.TrimSuffix(entry.Name(), reporterDirSuffix))
-			if entry.IsDir() && parseErr == nil {
-				if _, ok := managed[id]; !ok && !w.isChecking(id) {
-					if err := w.removeOrphan(id); err != nil {
-						log.Printf("runtime orphan akun %d tidak dapat dibersihkan: %v", id, err)
+			// Legacy standalone -report terminals are no longer used (active
+			// Custom EA embeds its reporter chart; paused accounts run 0 terminals).
+			if strings.HasSuffix(entry.Name(), reporterDirSuffix) {
+				id, parseErr := parsePositive(strings.TrimSuffix(entry.Name(), reporterDirSuffix))
+				if parseErr == nil && !w.isChecking(id) {
+					w.stopReporter(id)
+					if err := w.cleanupTerminalFolder(entry.Name()); err != nil {
+						log.Printf("terminal reporter lama %s tidak dapat dibersihkan: %v", entry.Name(), err)
 					}
+				}
+				continue
+			}
+			id, parseErr := parsePositive(entry.Name())
+			if parseErr != nil {
+				continue
+			}
+			if w.isChecking(id) {
+				continue
+			}
+			if _, ok := managed[id]; !ok {
+				if err := w.removeOrphan(id); err != nil {
+					log.Printf("runtime orphan akun %d tidak dapat dibersihkan: %v", id, err)
+				}
+				continue
+			}
+			// Account exists in DB but is inactive, paused, or failed login:
+			// remove its terminal folder so idle/failed accounts never waste RAM or disk.
+			if !activeTerminalIDs[id] && w.children[id] == nil {
+				if err := w.cleanupTerminalFolder(entry.Name()); err != nil {
+					log.Printf("terminal nonaktif akun %d tidak dapat dibersihkan: %v", id, err)
 				}
 			}
 		}
@@ -708,17 +739,14 @@ func (w *worker) syncOnce() error {
 		}
 		current := w.children[id]
 		if strings.EqualFold(j.EAMode, "CUSTOM") && j.CustomEAPaused {
-			// Paused custom EA: only the report-only terminal keeps running.
-			w.stopMainChild(id, false)
+			// Paused custom EA: stop all terminals so paused accounts consume 0 RAM.
+			w.stopChild(id, false)
 			if !j.CustomEAInputsKnown {
 				w.startInputDiscovery(j)
-			}
-			w.ensureReporter(j)
-			if w.reporters[id] != nil {
-				_ = w.report(id, "RUNNING", "EA kustom dijeda. Atur parameter lalu jalankan dari portal.")
 			} else {
-				_ = w.report(id, "STARTING", "")
+				_ = w.cleanupTerminalFolder(fmt.Sprint(id))
 			}
+			_ = w.report(id, "STOPPED", "EA kustom dijeda. Atur parameter lalu jalankan dari portal.")
 			continue
 		}
 		sum := jobFingerprint(j)
@@ -756,6 +784,9 @@ func (w *worker) syncOnce() error {
 			backoff := time.Duration(min(60, 1<<min(w.failures[id], 6))) * time.Second
 			w.retryAt[id] = time.Now().Add(backoff)
 			current.log.Close()
+			if w.failures[id] >= 3 {
+				_ = w.cleanupTerminalFolder(fmt.Sprint(id))
+			}
 			_ = w.report(id, "ERROR", "Proses follower berhenti; worker akan mencoba lagi.")
 			log.Printf("follower akun %d berhenti: %v", id, err)
 			continue
@@ -1009,27 +1040,31 @@ func (w *worker) stopReporter(id int64) {
 	}
 }
 
-func (w *worker) removeTerminalDir(name string) error {
+func (w *worker) cleanupTerminalFolder(name string) error {
 	root := filepath.Join(w.cfg.runtimeDir, "terminals")
 	dir := filepath.Join(root, name)
 	if err := removeWithin(root, dir); err != nil {
 		return err
 	}
+	if _, err := os.Stat(dir); os.IsNotExist(err) {
+		return nil
+	}
+	w.killTerminalsIn(dir)
 	return os.RemoveAll(dir)
 }
 
+func (w *worker) removeTerminalDir(name string) error {
+	return w.cleanupTerminalFolder(name)
+}
+
 func (w *worker) removeOrphan(id int64) error {
-	_ = w.removeTerminalDir(terminalDirName(id, true))
-	dir := filepath.Join(w.cfg.runtimeDir, "terminals", fmt.Sprint(id))
-	if err := removeWithin(filepath.Join(w.cfg.runtimeDir, "terminals"), dir); err != nil {
-		return err
-	}
-	if err := os.RemoveAll(dir); err != nil {
+	_ = w.cleanupTerminalFolder(terminalDirName(id, true))
+	if err := w.cleanupTerminalFolder(fmt.Sprint(id)); err != nil {
 		return err
 	}
 	for _, item := range [][2]string{
 		{"configs", fmt.Sprintf("managed_%d.json", id)}, {"states", fmt.Sprintf("%d.json", id)},
-		{"states", fmt.Sprintf("%d.copy-after", id)},
+		{"states", fmt.Sprintf("%d.copy-after", id)}, {"states", fmt.Sprintf("%d.gold-symbol", id)},
 		{"heartbeats", fmt.Sprintf("heartbeat_managed_%d.txt", id)}, {"reports", fmt.Sprintf("%d.json", id)},
 		{"reports", fmt.Sprintf("%d.cursor.json", id)}, {"logs", fmt.Sprintf("managed_%d.log", id)},
 	} {
@@ -1166,6 +1201,12 @@ func (w *worker) runLoginCheck(check loginCheck) {
 	}()
 	valid, message := w.validateLogin(check)
 	log.Printf("probe login akun %d selesai: valid=%t pesan=%q", check.AccountID, valid, message)
+	if !valid {
+		// Failed login: immediately remove any stale terminal folders for this account.
+		w.stopChild(check.AccountID, false)
+		_ = w.cleanupTerminalFolder(fmt.Sprint(check.AccountID))
+		_ = w.cleanupTerminalFolder(terminalDirName(check.AccountID, true))
+	}
 	for attempt := 0; attempt < 3; attempt++ {
 		var ignored any
 		err := w.request(fmt.Sprintf("/api/mt5/copier/jobs/%d/login-check", check.AccountID), map[string]any{"valid": valid, "message": message}, &ignored)

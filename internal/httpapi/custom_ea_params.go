@@ -265,6 +265,10 @@ func (api clientMT5API) setCustomEAPaused(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusServiceUnavailable, "Status pause tidak dapat disimpan")
 		return
 	}
+	if result.RowsAffected() > 0 {
+		// Ensure copy trading stays disabled while account uses Custom EA mode.
+		_, _ = api.pool.Exec(ctx, `UPDATE managed_copy_profiles SET active=FALSE WHERE account_id=$1`, accountID)
+	}
 	if result.RowsAffected() == 0 {
 		writeError(w, http.StatusNotFound, "EA kustom belum dipasang pada akun ini")
 		return

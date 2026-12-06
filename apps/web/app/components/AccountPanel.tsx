@@ -485,8 +485,16 @@ function ManagedAccountCard({
     return () => { cancelled = true; clearTimeout(timer); };
   }, [account.id, profile.login_status, saveWaitingForLogin]);
   const detail = `Dikelola server · ${account.login} · ${account.server} · ${plan.name}`;
+  const isCustomMode = account.ea_mode === "CUSTOM";
+  const accountRunning = isCustomMode ? !account.custom_ea_paused : Boolean(profile.active);
   const stateText = `${
-    profile.active ? "Copy aktif" : "Copy dijeda"
+    isCustomMode
+      ? account.custom_ea_paused
+        ? "Mode EA (dijeda)"
+        : "Mode EA aktif"
+      : profile.active
+        ? "Copy trading aktif"
+        : "Copy trading dijeda"
   } · Worker terakhir terhubung: ${
     profile.last_seen_at ? wib(profile.last_seen_at) : "belum terhubung"
   }`;
@@ -840,7 +848,7 @@ function ManagedAccountCard({
       {account.rental_expires_at ? <p className="muted">Sewa aktif sampai {wib(account.rental_expires_at)}</p> : null}
       <details className="account-identity-editor">
         <summary>Ganti akun login MT5</summary>
-        <p className="field-help">Jeda copy sebelum mengganti akun.</p>
+        <p className="field-help">{isCustomMode ? "Jeda EA sebelum mengganti akun." : "Jeda copy sebelum mengganti akun."}</p>
         {editingIdentity ? (
           <form className="form-grid" onSubmit={handleIdentityUpdate}>
             <label>Nama akun<input name="account_label" maxLength={80} defaultValue={account.label} required /></label>
@@ -879,13 +887,13 @@ function ManagedAccountCard({
             </div>
             <label>Nomor login MT5<input name="account_login" inputMode="numeric" maxLength={32} pattern="[0-9]+" defaultValue={account.login} required /></label>
             <div className="toolbar">
-              <button type="submit" disabled={identityBusy || profile.active}>{identityBusy ? "Menyimpan…" : "Simpan akun"}</button>
+              <button type="submit" disabled={identityBusy || accountRunning}>{identityBusy ? "Menyimpan…" : "Simpan akun"}</button>
               <button type="button" className="secondary" onClick={() => setEditingIdentity(false)}>Batal</button>
             </div>
           </form>
         ) : (
-          <button type="button" className="secondary" disabled={profile.active} onClick={() => { setIdentityServerQuery(account.server); setIdentitySelectedServer(account.server); setIdentityServerText(account.server); setEditingIdentity(true); }}>
-            {profile.active ? "Jeda copy sebelum mengganti akun" : "Ubah server atau nomor login"}
+          <button type="button" className="secondary" disabled={accountRunning} onClick={() => { setIdentityServerQuery(account.server); setIdentitySelectedServer(account.server); setIdentityServerText(account.server); setEditingIdentity(true); }}>
+            {accountRunning ? (isCustomMode ? "Jeda EA sebelum mengganti akun" : "Jeda copy sebelum mengganti akun") : "Ubah server atau nomor login"}
           </button>
         )}
       </details>

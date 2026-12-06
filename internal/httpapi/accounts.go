@@ -423,6 +423,8 @@ func (api clientMT5API) uploadCustomEA(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "Akun MT5 tidak ditemukan")
 		return
 	}
+	// Switching to Custom EA disables Copy Trading so both are never active together.
+	_, _ = api.pool.Exec(ctx, `UPDATE managed_copy_profiles SET active=FALSE WHERE account_id=$1`, accountID)
 	writeJSON(w, http.StatusOK, map[string]any{"status": "uploaded", "ea_mode": "CUSTOM", "custom_ea_name": name})
 }
 
@@ -489,6 +491,8 @@ func (api clientMT5API) applyCatalogEA(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "Akun MT5 tidak ditemukan")
 		return
 	}
+	// Switching to Catalog/Custom EA disables Copy Trading so both are never active together.
+	_, _ = api.pool.Exec(ctx, `UPDATE managed_copy_profiles SET active=FALSE WHERE account_id=$1`, accountID)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":          "applied",
 		"ea_mode":         "CUSTOM",
