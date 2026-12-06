@@ -293,6 +293,7 @@ func (api authClientAPI) registerClient(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if err = sendVerificationEmail(api.email, email, code, false); err != nil {
+		slog.Error("gagal mengirim email verifikasi registrasi", "host", api.email.host, "port", api.email.port, "error", err)
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_, _ = api.pool.Exec(cleanupCtx, `DELETE FROM email_verifications WHERE email=$1 AND code_hash=$2`, email, codeHash)
 		cleanupCancel()
@@ -379,6 +380,7 @@ func (api authClientAPI) resendCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err = sendVerificationEmail(api.email, email, code, false); err != nil {
+		slog.Error("gagal mengirim ulang email verifikasi", "host", api.email.host, "port", api.email.port, "error", err)
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_, _ = api.pool.Exec(cleanupCtx, `DELETE FROM email_verifications WHERE email=$1 AND code_hash=$2`, email, hash)
 		cleanupCancel()
@@ -590,7 +592,11 @@ func (api authClientAPI) requestPasswordReset(w http.ResponseWriter, r *http.Req
 		return
 	}
 	emailCfg := api.email
-	go func() { _ = sendVerificationEmail(emailCfg, email, code, true) }()
+	go func() {
+		if err := sendVerificationEmail(emailCfg, email, code, true); err != nil {
+			slog.Error("gagal mengirim email reset kata sandi", "host", emailCfg.host, "port", emailCfg.port, "error", err)
+		}
+	}()
 	writeJSON(w, http.StatusAccepted, generic)
 }
 
@@ -765,20 +771,26 @@ func sendVerificationEmail(cfg emailConfig, recipient, code string, passwordRese
 </table></td></tr></table></body></html>`
 	fmt.Fprintf(&message, "--%s\r\nContent-Type: text/html; charset=utf-8\r\n\r\n%s\r\n--%s--\r\n", boundary, htmlBody, boundary)
 	address := net.JoinHostPort(cfg.host, strconv.Itoa(cfg.port))
-	dialer := net.Dialer{Timeout: 10 * time.Second}
-	connection, err := dialer.Dial("tcp", address)
+	dialer := &net.Dialer{Timeout: 15 * time.Second}
+	tlsCfg := &tls.Config{ServerName: cfg.host, MinVersion: tls.VersionTLS12}
+	var connection net.Conn
+	if cfg.port == 465 {
+		connection, err = tls.DialWithDialer(dialer, "tcp", address, tlsCfg)
+	} else {
+		connection, err = dialer.Dial("tcp", address)
+	}
 	if err != nil {
 		return err
 	}
-	_ = connection.SetDeadline(time.Now().Add(10 * time.Second))
+	_ = connection.SetDeadline(time.Now().Add(20 * time.Second))
 	client, err := smtp.NewClient(connection, cfg.host)
 	if err != nil {
 		_ = connection.Close()
 		return err
 	}
 	defer client.Close()
-	if cfg.startTLS {
-		if err := client.StartTLS(&tls.Config{ServerName: cfg.host, MinVersion: tls.VersionTLS12}); err != nil {
+	if cfg.port != 465 && cfg.startTLS {
+		if err := client.StartTLS(tlsCfg); err != nil {
 			return err
 		}
 	}
