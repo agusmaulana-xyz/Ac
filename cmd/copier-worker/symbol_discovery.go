@@ -13,6 +13,57 @@ import (
 
 var symbolTokenPattern = regexp.MustCompile(`[A-Za-z0-9._#@+\-]{3,32}`)
 
+// pruneProbeBases removes cached broker bases folders in the shared warm _probe
+// terminal that belong to other broker servers (or all servers when clearAll is
+// true), preventing another broker's symbols from contaminating symbol discovery
+// while preserving Config\terminal.ini and Config\servers.dat.
+func pruneProbeBases(probeDir, server string, clearAll bool) {
+	basesDir := filepath.Join(probeDir, "bases")
+	entries, err := os.ReadDir(basesDir)
+	if err != nil {
+		return
+	}
+	want := strings.TrimSpace(server)
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if !clearAll && want != "" && strings.EqualFold(name, want) {
+			continue
+		}
+		_ = os.RemoveAll(filepath.Join(basesDir, name))
+	}
+}
+
+// hasLoginSymbolData reports whether terminalDir already holds synced symbol
+// files specifically for (server, login).
+func hasLoginSymbolData(terminalDir, server string, login int64) bool {
+	if terminalDir == "" || strings.TrimSpace(server) == "" || login <= 0 {
+		return false
+	}
+	basesDir := filepath.Join(terminalDir, "bases")
+	entries, err := os.ReadDir(basesDir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.EqualFold(entry.Name(), strings.TrimSpace(server)) {
+			continue
+		}
+		symDir := filepath.Join(basesDir, entry.Name(), "symbols")
+		for _, file := range []string{
+			fmt.Sprintf("selected-%d.dat", login),
+			fmt.Sprintf("symbols-%d.dat", login),
+		} {
+			if info, err := os.Stat(filepath.Join(symDir, file)); err == nil && !info.IsDir() && info.Size() > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func forbiddenStartupSymbol(symbol string) bool {
 	return strings.HasPrefix(strings.ToUpper(strings.TrimSpace(symbol)), "XAUUSD247")
 }

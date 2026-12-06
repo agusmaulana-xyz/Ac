@@ -87,3 +87,41 @@ func TestMarketWatchSymbolDiscoversAllBrokerLayouts(t *testing.T) {
 		t.Fatalf("exported symbols got %q, want XAUUSDm", got)
 	}
 }
+
+func TestPruneProbeBasesAndHasLoginSymbolData(t *testing.T) {
+	dir := t.TempDir()
+	exnessSym := filepath.Join(dir, "bases", "Exness-MT5Trial6", "symbols")
+	hfmSym := filepath.Join(dir, "bases", "HFMarketsGlobal-Live", "symbols")
+	if err := os.MkdirAll(exnessSym, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(hfmSym, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(exnessSym, "selected-111.dat"), []byte("XAUUSDm"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hfmSym, "symbols-222.dat"), []byte("XAUUSD"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if !hasLoginSymbolData(dir, "exness-mt5trial6", 111) {
+		t.Fatal("expected hasLoginSymbolData true for Exness 111")
+	}
+	if hasLoginSymbolData(dir, "Exness-MT5Trial6", 222) {
+		t.Fatal("expected hasLoginSymbolData false for mismatched login")
+	}
+
+	pruneProbeBases(dir, "HFMarketsGlobal-Live", false)
+	if _, err := os.Stat(filepath.Join(dir, "bases", "Exness-MT5Trial6")); !os.IsNotExist(err) {
+		t.Fatal("expected Exness bases dir to be pruned when probing HFM")
+	}
+	if !hasLoginSymbolData(dir, "HFMarketsGlobal-Live", 222) {
+		t.Fatal("expected HFM bases dir to be kept")
+	}
+
+	pruneProbeBases(dir, "HFMarketsGlobal-Live", true)
+	if _, err := os.Stat(filepath.Join(dir, "bases", "HFMarketsGlobal-Live")); !os.IsNotExist(err) {
+		t.Fatal("expected all bases dirs to be pruned on clearAll=true")
+	}
+}

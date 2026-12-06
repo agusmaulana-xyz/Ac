@@ -35,15 +35,17 @@ type probeStatus struct {
 }
 
 func (w *worker) validateLogin(check loginCheck) (bool, string) {
-	valid, message := w.probeLogin(check)
-	if !valid && message == "Terminal MT5 berhenti sebelum login selesai." {
-		// Retry once if MT5 exited cleanly during first-time initialization.
-		valid, message = w.probeLogin(check)
+	valid, message := w.probeLogin(check, false)
+	if !valid && (message == "Terminal MT5 berhenti sebelum login selesai." ||
+		strings.Contains(message, "MT5LoginProbe tidak melapor")) {
+		// Retry once with a clean bases/symbol bootstrap if MT5 exited cleanly
+		// during first-time initialization or opened a dead/stale chart symbol.
+		valid, message = w.probeLogin(check, true)
 	}
 	return valid, limitRunes(message, 240)
 }
 
-func (w *worker) probeLogin(check loginCheck) (bool, string) {
+func (w *worker) probeLogin(check loginCheck, forceBootstrap bool) (bool, string) {
 	login, err := strconv.ParseInt(strings.TrimSpace(check.Login), 10, 64)
 	if err != nil || login <= 0 {
 		return false, "Nomor login MT5 harus berupa angka."
@@ -130,6 +132,15 @@ func (w *worker) probeLogin(check loginCheck) (bool, string) {
 	}
 	defer os.Remove(presetPath)
 
+	// Clean bases folders belonging to other broker servers inside the shared
+	// warm _probe terminal (keeping Config\terminal.ini and Config\servers.dat
+	// intact so MT5 stays warm and never re-unpacks built-in MQL5 examples).
+	// If forceBootstrap is set, clear all bases and stale gold-symbol cache.
+	pruneProbeBases(accountDir, server, forceBootstrap)
+	if forceBootstrap {
+		_ = os.Remove(filepath.Join(w.cfg.runtimeDir, "states", fmt.Sprintf("%d.gold-symbol", check.AccountID)))
+	}
+
 	probeDir, err := os.MkdirTemp("", "algentra-mt5-login-")
 	if err != nil {
 		return false, "Worker tidak dapat menyiapkan folder sementara pemeriksaan login."
@@ -139,10 +150,15 @@ func (w *worker) probeLogin(check loginCheck) (bool, string) {
 	iniPath := filepath.Join(probeDir, "login-probe.ini")
 	// A server no terminal here knows yet is reached through its access point.
 	loginServer := w.loginServerFor(accountDir, server)
-	startupSymbol := w.knownAccountSymbol(check.AccountID, login, accountDir)
-	if startupSymbol == "" {
+	startupSymbol := ""
+	if !forceBootstrap && hasLoginSymbolData(accountDir, server, login) {
+		startupSymbol = w.knownAccountSymbol(check.AccountID, login, accountDir)
+	}
+	if startupSymbol == "" && !forceBootstrap {
 		existingAccountDir := filepath.Join(w.cfg.runtimeDir, "terminals", fmt.Sprint(check.AccountID))
-		startupSymbol = marketWatchSymbol(existingAccountDir, login)
+		if hasLoginSymbolData(existingAccountDir, server, login) {
+			startupSymbol = marketWatchSymbol(existingAccountDir, login)
+		}
 	}
 	if startupSymbol == "" {
 		// New account: let the broker sync once so the chart can open on a
