@@ -164,6 +164,49 @@ func TestParserHandlesAllRealWorldSignalFormats(t *testing.T) {
 			wantSL:        floatPtr(3793),
 			wantTP:        []float64{3773, 3768, 3763, 3758, 3753, 3748},
 		},
+		{
+			name: "14_colon_superscript_tps_and_nbsp_sl",
+			raw: "XAUUSD SELL 3754 /3756\n\n\nTP:¹ 3751\nTP:² 3748\nTP:³ 3745\nTP:⁴ 3742\nTP:⁵ 3739\n\nSL:\u00a03765\n\nUse proper risk management",
+			wantAction:    "SELL",
+			wantOrderType: "AUTO",
+			wantSymbol:    "XAUUSD",
+			wantLow:       floatPtr(3754),
+			wantHigh:      floatPtr(3756),
+			wantSL:        floatPtr(3765),
+			wantTP:        []float64{3751, 3748, 3745, 3742, 3739},
+		},
+		{
+			name: "15_ascii_colon_dash_hash_paren_tp_indices",
+			raw: "XAUUSD SELL 3754 /3756\nTP:1 3751\nTP: 2 - 3748\nTP-3 3745\nTP#4: 3742\nTP(5) 3739\nSL: 3765",
+			wantAction:    "SELL",
+			wantOrderType: "AUTO",
+			wantSymbol:    "XAUUSD",
+			wantLow:       floatPtr(3754),
+			wantHigh:      floatPtr(3756),
+			wantSL:        floatPtr(3765),
+			wantTP:        []float64{3751, 3748, 3745, 3742, 3739},
+		},
+		{
+			name: "16_keycap_and_circled_ordinal_tp_labels",
+			raw: "XAUUSD SELL 3754/3756\nTP:1️⃣ 3751\nTP:2️⃣ 3748\nTP:① 3745\nTP② 3742\nSL: 3765",
+			wantAction:    "SELL",
+			wantOrderType: "AUTO",
+			wantSymbol:    "XAUUSD",
+			wantLow:       floatPtr(3754),
+			wantHigh:      floatPtr(3756),
+			wantSL:        floatPtr(3765),
+			wantTP:        []float64{3751, 3748, 3745, 3742},
+		},
+		{
+			name: "17_eurusd_decimal_price_not_split_as_index",
+			raw: "EURUSD BUY 1.0850\nTP: 1.0900\nTP:1 1.0950\nTP2. 1.1000\nSL: 1.0800",
+			wantAction:    "BUY",
+			wantOrderType: "MARKET",
+			wantSymbol:    "EURUSD",
+			wantEntry:     floatPtr(1.0850),
+			wantSL:        floatPtr(1.0800),
+			wantTP:        []float64{1.0900, 1.0950, 1.1000},
+		},
 	}
 
 	for _, tc := range cases {
@@ -312,6 +355,41 @@ func TestRRModeShapesParserOutput(t *testing.T) {
 	cSell := applyRRModeToClassification(fallbackClassification(rawSell), tpMaxSettings)
 	if !reflect.DeepEqual(cSell.TP, []float64{3748}) {
 		t.Fatalf("SELL TP_MAX tp=%v, want [3748]", cSell.TP)
+	}
+
+	// 5. Colon-superscript SELL in TP_MAX -> picks 3739, never 1
+	rawColonSup := "XAUUSD SELL 3754 /3756\n\n\nTP:¹ 3751\nTP:² 3748\nTP:³ 3745\nTP:⁴ 3742\nTP:⁵ 3739\n\nSL:\u00a03765\n\nUse proper risk management"
+	cColonSup := applyRRModeToClassification(fallbackClassification(rawColonSup), tpMaxSettings)
+	status, _, norm, reason = validateParserClassification(cColonSup, tpMaxSettings)
+	if status != "PENDING" {
+		t.Fatalf("colon-superscript TP_MAX status=%s reason=%s", status, reason)
+	}
+	wantColonSupNorm := "SELL : ENTRY ZONE : 3754–3756 | TP : 3739 | SL : 3765"
+	if norm == nil || *norm != wantColonSupNorm {
+		t.Fatalf("colon-superscript TP_MAX normalized=%v, want %q", norm, wantColonSupNorm)
+	}
+}
+
+func TestOutOfScaleTPOrSLIsRejected(t *testing.T) {
+	c := signalClassification{
+		IsSignal:   true,
+		Type:       "NEW_SIGNAL",
+		Action:     strPtr("SELL"),
+		OrderType:  strPtr("AUTO"),
+		Symbol:     strPtr("XAUUSD"),
+		EntryLow:   floatPtr(3754),
+		EntryHigh:  floatPtr(3756),
+		TP:         []float64{1},
+		SL:         floatPtr(3765),
+		Confidence: 0.95,
+	}
+	if hasValidDirectionalLevels(c) {
+		t.Fatalf("expected hasValidDirectionalLevels=false for absurd TP=1 on entry 3754-3756")
+	}
+	settings := parserSettings{threshold: 0.75, mapping: map[string]string{"XAUUSD": "XAUUSD"}}
+	status, _, _, _ := validateParserClassification(c, settings)
+	if status != "REJECTED" {
+		t.Fatalf("expected REJECTED for absurd TP=1, got %s", status)
 	}
 }
 
