@@ -35,6 +35,9 @@ input string SymbolMapCsv = ""; // Optional source-to-broker mapping, e.g. XAUUS
 input string MarketWatchlistCsv = "XAUUSD,EURUSD,USDJPY,GBPUSD";
 input double MaxMarketDeviationPct = 5.0;
 input int MaxRetries = 3;
+input bool EnableOppositeTrailing = true; // Activate trailing profit on profitable opposing positions when a reverse signal arrives
+input int OppositeTrailDistancePoints = 150; // Trailing SL distance in points behind current price
+input int OppositeTrailStepPoints = 30; // Minimum SL improvement in points before modifying
 
 CTrade g_trade;
 datetime g_last_heartbeat = 0;
@@ -879,6 +882,10 @@ bool ValidateSignalPlan(const string symbol, const string action, const string r
    if(tick <= 0.0)
       tick = point;
 
+   // Arm trailing profit on any profitable opposing positions, never closing
+   // losing positions and always allowing the new opposing signal to enter.
+   ArmOppositeProfitTrailing(symbol, action);
+
    for(int i = 0; i < order_count; i++)
      {
       double leg_entry = requested_entry;
@@ -941,6 +948,104 @@ bool ValidateSignalPlan(const string symbol, const string action, const string r
         }
      }
    return true;
+  }
+
+string OppositeTrailKey(const ulong ticket)
+  {
+   return StringFormat("CTTRL_%I64d_%I64u", AccountInfoInteger(ACCOUNT_LOGIN), ticket);
+  }
+
+void ManageOppositeTrailingPositions()
+  {
+   if(!EnableOppositeTrailing || OppositeTrailDistancePoints <= 0)
+      return;
+   if(!TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) || !MQLInfoInteger(MQL_TRADE_ALLOWED))
+      return;
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+     {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0 || (long)PositionGetInteger(POSITION_MAGIC) != MagicNumber)
+         continue;
+      if(!GlobalVariableCheck(OppositeTrailKey(ticket)))
+         continue;
+      string sym = PositionGetString(POSITION_SYMBOL);
+      double point = SymbolInfoDouble(sym, SYMBOL_POINT);
+      if(point <= 0.0)
+         continue;
+      double open_price = PositionGetDouble(POSITION_PRICE_OPEN);
+      double cur_sl = PositionGetDouble(POSITION_SL);
+      double cur_tp = PositionGetDouble(POSITION_TP);
+      ENUM_POSITION_TYPE type = (ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE);
+      double stops_dist = (double)SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL) * point;
+      double trail_dist = MathMax((double)OppositeTrailDistancePoints * point, stops_dist + 10.0 * point);
+      double step_dist = MathMax(1.0, (double)OppositeTrailStepPoints) * point;
+
+      if(type == POSITION_TYPE_BUY)
+        {
+         double bid = SymbolInfoDouble(sym, SYMBOL_BID);
+         if(bid <= open_price)
+            continue;
+         double candidate = NormalizePrice(sym, bid - trail_dist);
+         if(candidate < open_price)
+            candidate = NormalizePrice(sym, open_price);
+         if(candidate >= bid - stops_dist)
+            continue;
+         if(cur_sl <= 0.0 || candidate >= cur_sl + step_dist)
+           {
+            if(g_trade.PositionModify(ticket, candidate, cur_tp))
+               Print("[TelegramSignalEA] trailing profit BUY #", ticket, " SL -> ", DoubleToString(candidate, (int)SymbolInfoInteger(sym, SYMBOL_DIGITS)));
+           }
+        }
+      else if(type == POSITION_TYPE_SELL)
+        {
+         double ask = SymbolInfoDouble(sym, SYMBOL_ASK);
+         if(ask <= 0.0 || ask >= open_price)
+            continue;
+         double candidate = NormalizePrice(sym, ask + trail_dist);
+         if(candidate > open_price)
+            candidate = NormalizePrice(sym, open_price);
+         if(candidate <= ask + stops_dist)
+            continue;
+         if(cur_sl <= 0.0 || candidate <= cur_sl - step_dist)
+           {
+            if(g_trade.PositionModify(ticket, candidate, cur_tp))
+               Print("[TelegramSignalEA] trailing profit SELL #", ticket, " SL -> ", DoubleToString(candidate, (int)SymbolInfoInteger(sym, SYMBOL_DIGITS)));
+           }
+        }
+     }
+  }
+
+void ArmOppositeProfitTrailing(const string symbol, const string new_action)
+  {
+   if(!EnableOppositeTrailing || OppositeTrailDistancePoints <= 0)
+      return;
+   bool armed_any = false;
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+     {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0 || (long)PositionGetInteger(POSITION_MAGIC) != MagicNumber ||
+         PositionGetString(POSITION_SYMBOL) != symbol)
+         continue;
+      ENUM_POSITION_TYPE type = (ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE);
+      bool opposite = (new_action == "BUY" && type == POSITION_TYPE_SELL) ||
+                      (new_action == "SELL" && type == POSITION_TYPE_BUY);
+      if(!opposite)
+         continue;
+      double net_profit = PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
+      if(net_profit > 0.0)
+        {
+         string key = OppositeTrailKey(ticket);
+         if(!GlobalVariableCheck(key))
+           {
+            GlobalVariableSet(key, 1.0);
+            Print("[TelegramSignalEA] posisi berlawanan #", ticket, " sedang profit (", DoubleToString(net_profit, 2),
+                  "); trailing profit diaktifkan, sinyal ", new_action, " tetap dieksekusi.");
+           }
+         armed_any = true;
+        }
+     }
+   if(armed_any)
+      ManageOppositeTrailingPositions();
   }
 
 bool ProcessOrderLeg(const long signal_id, const string symbol, const string action,
@@ -1190,6 +1295,10 @@ void ProcessSignal(const string item)
       order_count = 1;
      }
 
+   // Arm trailing profit on any profitable opposing positions, never closing
+   // losing positions and always allowing the new opposing signal to enter.
+   ArmOppositeProfitTrailing(symbol, action);
+
    for(int i = 0; i < order_count; i++)
      {
       int leg = order_count > 1 ? i + 1 : 0;
@@ -1309,7 +1418,10 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
         }
      }
    if(entry == DEAL_ENTRY_OUT || entry == DEAL_ENTRY_OUT_BY || entry == DEAL_ENTRY_INOUT)
+     {
+      GlobalVariableDel(OppositeTrailKey((ulong)position_id));
       ReportClosedPosition(position_id, trans.deal);
+     }
   }
 
 void UpdatePanel()
@@ -1361,6 +1473,7 @@ void OnDeinit(const int reason)
 
 void OnTimer()
   {
+   ManageOppositeTrailingPositions();
    ExpirePendingOrders();
    ReportExpiredOrdersFromHistory();
    ulong now_ms = GetTickCount64();
