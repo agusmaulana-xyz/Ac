@@ -127,7 +127,7 @@ export function SiteFrame({ children }: { children: React.ReactNode }) {
     setTheme(initial);
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) {
-      meta.setAttribute("content", initial === "light" ? "#f2f2f2" : "#0d1a24");
+      meta.setAttribute("content", initial === "light" ? "#f3f6f9" : "#09131c");
     }
   }, []);
 
@@ -144,7 +144,7 @@ export function SiteFrame({ children }: { children: React.ReactNode }) {
       }
       const meta = document.querySelector('meta[name="theme-color"]');
       if (meta) {
-        meta.setAttribute("content", next === "light" ? "#f2f2f2" : "#0d1a24");
+        meta.setAttribute("content", next === "light" ? "#f3f6f9" : "#09131c");
       }
       return next;
     });

@@ -1,7 +1,22 @@
 import type { Metadata, Viewport } from "next";
+import { Inter, Plus_Jakarta_Sans } from "next/font/google";
 import Script from "next/script";
 import { InitialApiLoading } from "./components/InitialApiLoading";
 import "./globals.css";
+
+const inter = Inter({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-inter",
+  display: "swap",
+});
+
+const plusJakarta = Plus_Jakarta_Sans({
+  subsets: ["latin"],
+  weight: ["600", "700", "800"],
+  variable: "--font-jakarta",
+  display: "swap",
+});
 
 export const metadata: Metadata = {
   title: "Algentra Capital | AI Copy Trading",
@@ -23,7 +38,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#0d1a24",
+  themeColor: "#09131c",
 };
 
 // Mirror base.html: theme read from cookie/localStorage, fallback dark, applied
@@ -36,7 +51,7 @@ const themeInitScript = `(function () {
     var selected = stored === "dark" || stored === "light" ? stored : (cookieTheme === "light" ? "light" : "dark");
     document.documentElement.setAttribute("data-theme", selected);
     var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute("content", selected === "light" ? "#f2f2f2" : "#0d1a24");
+    if (meta) meta.setAttribute("content", selected === "light" ? "#f3f6f9" : "#09131c");
   } catch (e) { /* keep server-rendered default */ }
 })();`;
 
@@ -47,6 +62,7 @@ export default function RootLayout({
     <html
       lang="id"
       data-theme="dark"
+      className={`${inter.variable} ${plusJakarta.variable}`}
       suppressHydrationWarning
     >
       <body>
