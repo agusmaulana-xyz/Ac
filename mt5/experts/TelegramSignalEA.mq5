@@ -943,90 +943,6 @@ bool ValidateSignalPlan(const string symbol, const string action, const string r
    return true;
   }
 
-bool IsOppositePendingOrder(const ENUM_ORDER_TYPE type, const string action)
-  {
-   if(action == "BUY")
-      return type == ORDER_TYPE_SELL_LIMIT || type == ORDER_TYPE_SELL_STOP || type == ORDER_TYPE_SELL_STOP_LIMIT;
-   return type == ORDER_TYPE_BUY_LIMIT || type == ORDER_TYPE_BUY_STOP || type == ORDER_TYPE_BUY_STOP_LIMIT;
-  }
-
-int CountOpposingPositions(const string symbol, const string action, double &floating_profit)
-  {
-   int count = 0;
-   floating_profit = 0.0;
-   for(int i = PositionsTotal() - 1; i >= 0; i--)
-     {
-      ulong ticket = PositionGetTicket(i);
-      if(ticket == 0 || (long)PositionGetInteger(POSITION_MAGIC) != MagicNumber ||
-         PositionGetString(POSITION_SYMBOL) != symbol)
-         continue;
-      ENUM_POSITION_TYPE type = (ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE);
-      bool opposite = (action == "BUY" && type == POSITION_TYPE_SELL) ||
-                      (action == "SELL" && type == POSITION_TYPE_BUY);
-      if(!opposite)
-         continue;
-      count++;
-      floating_profit += PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
-     }
-   return count;
-  }
-
-bool ResolveOpposingExposure(const long signal_id, const string symbol, const string action, const int leg_count)
-  {
-   double floating_profit = 0.0;
-   int opposing = CountOpposingPositions(symbol, action, floating_profit);
-   if(opposing > 0 && floating_profit > 0.0)
-     {
-      string held_action = action == "BUY" ? "SELL" : "BUY";
-      RejectSignal(signal_id, symbol, action,
-                   StringFormat("Signal %s diabaikan karena %d posisi %s masih floating profit", action, opposing, held_action),
-                   leg_count);
-      return false;
-     }
-
-   if(opposing > 0)
-     {
-      for(int i = PositionsTotal() - 1; i >= 0; i--)
-        {
-         ulong ticket = PositionGetTicket(i);
-         if(ticket == 0 || (long)PositionGetInteger(POSITION_MAGIC) != MagicNumber ||
-            PositionGetString(POSITION_SYMBOL) != symbol)
-            continue;
-         ENUM_POSITION_TYPE type = (ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE);
-         bool opposite = (action == "BUY" && type == POSITION_TYPE_SELL) ||
-                         (action == "SELL" && type == POSITION_TYPE_BUY);
-         if(!opposite)
-            continue;
-         if(!g_trade.PositionClose(ticket, (ulong)MaxSlippage) ||
-            (g_trade.ResultRetcode() != TRADE_RETCODE_DONE && g_trade.ResultRetcode() != TRADE_RETCODE_DONE_PARTIAL))
-            Print("[TelegramSignalEA] could not close opposing position ", ticket, ": ", g_trade.ResultRetcodeDescription());
-        }
-      floating_profit = 0.0;
-      if(CountOpposingPositions(symbol, action, floating_profit) > 0)
-        {
-         DeferSignal(signal_id, symbol, "opposing EA positions remain open; retrying before sending the new signal");
-         return false;
-        }
-     }
-
-   for(int i = OrdersTotal() - 1; i >= 0; i--)
-     {
-      ulong ticket = OrderGetTicket(i);
-      if(ticket == 0 || (long)OrderGetInteger(ORDER_MAGIC) != MagicNumber ||
-         OrderGetString(ORDER_SYMBOL) != symbol)
-         continue;
-      ENUM_ORDER_TYPE type = (ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE);
-      if(!IsOppositePendingOrder(type, action))
-         continue;
-      if(!g_trade.OrderDelete(ticket) || g_trade.ResultRetcode() != TRADE_RETCODE_DONE)
-        {
-         DeferSignal(signal_id, symbol, "opposing pending EA order could not be canceled; retrying");
-         return false;
-        }
-     }
-   return true;
-  }
-
 bool ProcessOrderLeg(const long signal_id, const string symbol, const string action,
                      const string requested_type, const bool zone_order, const double requested_entry,
                      const double sl_input, const double tp_input, const int leg, const double risk_money,
@@ -1273,9 +1189,6 @@ void ProcessSignal(const string item)
       Print("[TelegramSignalEA] netting account detected; downgrading multi-TP signal ", signal_id, " to single entry");
       order_count = 1;
      }
-
-   if(!ResolveOpposingExposure(signal_id, symbol, action, order_count))
-      return;
 
    for(int i = 0; i < order_count; i++)
      {
