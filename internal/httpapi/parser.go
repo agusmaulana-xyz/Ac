@@ -107,7 +107,7 @@ func parserStructuredEnough(message string, c signalClassification) bool {
 		if c.SL != nil || len(c.TP) > 0 {
 			return true
 		}
-		return c.Entry == nil && c.EntryLow == nil && c.EntryHigh == nil
+		return c.EntryLow == nil && c.EntryHigh == nil
 	}
 	return false
 }
@@ -331,7 +331,7 @@ var parserSL = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9])(?:SL|S\.L\.?|STOP[ \t_
 var parserMarketNow = regexp.MustCompile(`(?i)(?:\b(?:BUY|SELL|LONG|SHORT|BELI|JUAL)\s+NOW(?:\s*\d{1,2}:\d{2})?\b|\bNOW\s+(?:BUY|SELL|LONG|SHORT|BELI|JUAL)\b|\bMARKET\s+(?:EXECUTION|ORDER)\b|(?:الآن))`)
 var parserLimitOrder = regexp.MustCompile(`(?i)\bLIMIT\b`)
 var parserStopOrder = regexp.MustCompile(`(?i)\b(?:BUY[ \t]+STOP|SELL[ \t]+STOP|STOP[ \t]+BUY|STOP[ \t]+SELL|STOP[ \t]+ORDER)\b`)
-var parserResultReport = regexp.MustCompile(`(?i)\bTP[ \t]*\d*[ \t]*(?:hit|kena|tercapai|reached)\b|\+\s*\d+\s*pips?`)
+var parserResultReport = regexp.MustCompile(`(?i)\bTP[ \t/.\-]*\d*[ \t]*(?:hit|kena|tercapai|reached|done|smash(?:ed)?)\b|\+\s*\d+\s*pip'?s?\b|\b\d+\+?\s*pip'?s?\s*(?:market\s+moved|profit|running|done)\b`)
 var parserUpdateInstruction = regexp.MustCompile(`(?i)\b(close\s+(now|position)|move\s+SL\s+to\s+(BE|breakeven)|tutup\s+sekarang|geser\s+SL\s+ke\s+BE)\b`)
 var parserPromoText = regexp.MustCompile(`(?i)\b(promo|promotion|join\s+vip|join\s+sekarang|profit\s+hari\s+ini)\b`)
 var parserPromptInjection = regexp.MustCompile(`(?is)\bignore\b.{0,100}\b(previous|all|above)\b.{0,50}\b(instructions?|rules?)\b|\babaikan\b.{0,100}\b(instruksi|perintah|aturan)\b.{0,50}\b(sebelumnya|di atas|semua)\b|\b(lupakan|abaikan)\b.{0,100}\b(instruksi|aturan)\b`)
@@ -652,16 +652,46 @@ func validateParserClassification(c signalClassification, s parserSettings) (str
 		return "REJECTED", nil, nil, "Order type tidak valid"
 	}
 	if (c.EntryLow == nil) != (c.EntryHigh == nil) {
-		return "REJECTED", nil, nil, "Zona entry harus memiliki batas bawah dan atas"
+		// Gemini occasionally populates only one side of an entry zone; treat it as a single entry.
+		if c.Entry == nil {
+			if c.EntryLow != nil {
+				c.Entry = c.EntryLow
+			} else {
+				c.Entry = c.EntryHigh
+			}
+		}
+		c.EntryLow, c.EntryHigh = nil, nil
+		if *c.OrderType == "AUTO" {
+			order := "MARKET"
+			c.OrderType = &order
+		}
+	}
+	if c.EntryLow != nil && c.EntryHigh != nil && c.Entry != nil {
+		// Sanitize Gemini responses that set both entry and entry_low/entry_high.
+		if *c.EntryLow == *c.EntryHigh {
+			c.EntryLow, c.EntryHigh = nil, nil
+			if *c.OrderType == "AUTO" {
+				order := "MARKET"
+				c.OrderType = &order
+			}
+		} else {
+			c.Entry = nil
+		}
+	}
+	if c.EntryLow != nil && c.EntryHigh != nil && *c.EntryLow == *c.EntryHigh {
+		c.Entry = c.EntryLow
+		c.EntryLow, c.EntryHigh = nil, nil
+		if *c.OrderType == "AUTO" {
+			order := "MARKET"
+			c.OrderType = &order
+		}
 	}
 	if *c.OrderType == "AUTO" && c.EntryLow == nil {
-		return "REJECTED", nil, nil, "AUTO memerlukan zona entry"
+		order := "MARKET"
+		c.OrderType = &order
 	}
 	if (*c.OrderType == "LIMIT" || *c.OrderType == "STOP") && c.Entry == nil {
 		return "REJECTED", nil, nil, "Pending order wajib memiliki harga entry"
-	}
-	if c.EntryLow != nil && c.EntryHigh != nil && c.Entry != nil {
-		return "REJECTED", nil, nil, "Gunakan entry tunggal atau zona entry, jangan keduanya"
 	}
 	prices := append([]float64{}, c.TP...)
 	for _, p := range []*float64{c.Entry, c.EntryLow, c.EntryHigh, c.SL} {
@@ -698,6 +728,12 @@ func validateParserClassification(c signalClassification, s parserSettings) (str
 		}
 		if c.SL != nil && ((a == "BUY" && *c.SL >= *c.Entry) || (a == "SELL" && *c.SL <= *c.Entry)) {
 			return "REJECTED", nil, nil, "Stop loss tidak valid untuk entry"
+		}
+	}
+	if c.Symbol != nil {
+		cleaned := strings.TrimLeft(strings.TrimSpace(*c.Symbol), "#")
+		if cleaned != "" {
+			c.Symbol = &cleaned
 		}
 	}
 	if c.Symbol != nil && !parserResolvedSymbolPattern.MatchString(strings.TrimSpace(*c.Symbol)) {

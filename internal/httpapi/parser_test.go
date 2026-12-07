@@ -126,6 +126,44 @@ func TestParserHandlesAllRealWorldSignalFormats(t *testing.T) {
 			wantSL:        floatPtr(3635),
 			wantTP:        []float64{3615, 3610},
 		},
+		{
+			name: "10_gold_sell_now_single_price_bilingual_no_sl_tp",
+			raw: "Gold Sell Now 3778 بيع الذهب الآن 3778",
+			wantAction:    "SELL",
+			wantOrderType: "MARKET",
+			wantSymbol:    "XAUUSD",
+			wantEntry:     floatPtr(3778),
+			wantTP:        []float64{},
+		},
+		{
+			name: "11_hashtag_gold_sell_now_market",
+			raw: "#GOLD SELL NOW",
+			wantAction:    "SELL",
+			wantOrderType: "MARKET",
+			wantSymbol:    "XAUUSD",
+			wantTP:        []float64{},
+		},
+		{
+			name: "12_xauusd_sell_now_identical_slash_entry_with_superscript_tps",
+			raw: "XAUUSD Sell NOW 3778/3778 بيع الذهب Take profit ¹: 3773 Take profit ²: 3768 Take profit ³: 3763 Take profit ⁴: 3758 Take profit ⁵: 3753 Take profit ⁶: 3748 SL: 3790",
+			wantAction:    "SELL",
+			wantOrderType: "MARKET",
+			wantSymbol:    "XAUUSD",
+			wantEntry:     floatPtr(3778),
+			wantSL:        floatPtr(3790),
+			wantTP:        []float64{3773, 3768, 3763, 3758, 3753, 3748},
+		},
+		{
+			name: "13_xauusd_sell_now_zone_with_superscript_tps",
+			raw: "XAUUSD Sell NOW 3778/3782 بيع الذهب Take profit ¹: 3773 Take profit ²: 3768 Take profit ³: 3763 Take profit ⁴: 3758 Take profit ⁵: 3753 Take profit ⁶: 3748 SL: 3793",
+			wantAction:    "SELL",
+			wantOrderType: "AUTO",
+			wantSymbol:    "XAUUSD",
+			wantLow:       floatPtr(3778),
+			wantHigh:      floatPtr(3782),
+			wantSL:        floatPtr(3793),
+			wantTP:        []float64{3773, 3768, 3763, 3758, 3753, 3748},
+		},
 	}
 
 	for _, tc := range cases {
@@ -189,6 +227,7 @@ func TestUnmarshalGeminiClassificationHandlesOpenTargetsAndFences(t *testing.T) 
 func TestNonSignalsAreIgnored(t *testing.T) {
 	nonSignals := []string{
 		"TP1 hit +45 pips! Alhamdulillah",
+		"(#XAUUSD_SELL 🔝🔝 🔽🔽TP/3 HIT🔽🔽 150 PIP'S MARKET MOVED 💥💥🎉🎉",
 		"Join VIP sekarang untuk promo signal harian",
 		"Selamat pagi semuanya, bersiap sesi London",
 	}

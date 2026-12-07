@@ -647,14 +647,14 @@ double CalculateLots(const string symbol, const string action, const double pric
    if(LotMode == LOT_FIXED)
       return NormalizeLots(symbol, FixedLot);
    if(stop_loss <= 0.0 || price <= 0.0 || risk_money <= 0.0)
-      return 0.0;
+      return FixedLot > 0.0 ? NormalizeLots(symbol, FixedLot) : 0.0;
    ENUM_ORDER_TYPE order_type = action == "BUY" ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
    double profit_at_stop = 0.0;
    if(!OrderCalcProfit(order_type, symbol, 1.0, price, stop_loss, profit_at_stop))
-      return 0.0;
+      return FixedLot > 0.0 ? NormalizeLots(symbol, FixedLot) : 0.0;
    double risk_per_lot = MathAbs(profit_at_stop);
    if(risk_money <= 0.0 || risk_per_lot <= 0.0)
-      return 0.0;
+      return FixedLot > 0.0 ? NormalizeLots(symbol, FixedLot) : 0.0;
    return NormalizeLots(symbol, risk_money / risk_per_lot);
   }
 
@@ -1270,8 +1270,8 @@ void ProcessSignal(const string item)
 
    if(order_count > 1 && AccountInfoInteger(ACCOUNT_MARGIN_MODE) != ACCOUNT_MARGIN_MODE_RETAIL_HEDGING)
      {
-      RejectSignal(signal_id, symbol, action, "Multiple TP entries require an MT5 hedging account");
-      return;
+      Print("[TelegramSignalEA] netting account detected; downgrading multi-TP signal ", signal_id, " to single entry");
+      order_count = 1;
      }
 
    if(!ResolveOpposingExposure(signal_id, symbol, action, order_count))

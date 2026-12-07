@@ -20,7 +20,7 @@ var telegramPricePattern = regexp.MustCompile(`\d+(?:[.,]\d+)?`)
 var telegramClockPattern = regexp.MustCompile(`\b\d{1,2}:\d{2}\b`)
 var telegramMarkerPattern = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9])(?:TP[ \t]*[0-9]*|T\.P\.?|TAKE[ \t_-]*PROFIT|TARGET[ \t]*[0-9]*|SL|S\.L\.?|STOP[ \t_-]*LOSS|ENTRY|ZONE|NOW|MARKET|LIMIT|STOP)(?:[^A-Za-z0-9]|$)`)
 var telegramMarketNowPattern = regexp.MustCompile(`(?i)(?:\b(?:NOW|MARKET)\b|(?:الآن))`)
-var telegramResultPattern = regexp.MustCompile(`(?i)\b(?:TP[ \t]*[0-9]*|SL|STOP[ \t]*LOSS)[ \t]*(?:HIT|KEN[A]?|REACHED|TERCAPAI)\b|\b(?:CLOSED|CLOSE|PROFIT|LOSS)[ \t]+(?:TRADE|POSITION|POSISI)\b|\b(?:CLOSE|TUTUP)[ \t]+(?:NOW|ALL|POSITION|POSISI|SEKARANG|SEMUA)\b|\b(?:MOVE|ADJUST|GESER|PINDAH|UBAH)\b.{0,30}\b(?:SL|STOP[ \t]*LOSS|BE|BREAKEVEN)\b`)
+var telegramResultPattern = regexp.MustCompile(`(?i)\b(?:TP[ \t/.\-]*[0-9]*|SL|STOP[ \t]*LOSS)[ \t]*(?:HIT|KEN[A]?|REACHED|TERCAPAI|DONE|SMASH(?:ED)?)\b|\b\d+\+?[ \t]*PIP'?S?[ \t]*(?:MARKET[ \t]+MOVED|PROFIT|RUNNING|DONE)\b|\b(?:CLOSED|CLOSE|PROFIT|LOSS)[ \t]+(?:TRADE|POSITION|POSISI)\b|\b(?:CLOSE|TUTUP)[ \t]+(?:NOW|ALL|POSITION|POSISI|SEKARANG|SEMUA)\b|\b(?:MOVE|ADJUST|GESER|PINDAH|UBAH)\b.{0,30}\b(?:SL|STOP[ \t]*LOSS|BE|BREAKEVEN)\b`)
 
 func (api telegramAPI) processMessage(parent context.Context, message telegramclient.IncomingMessage) error {
 	err := api.processTelegramMessage(parent, message)
