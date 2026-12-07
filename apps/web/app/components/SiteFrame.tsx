@@ -162,7 +162,7 @@ export function SiteFrame({ children }: { children: React.ReactNode }) {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") setNavOpen(false);
     };
-    const mq = window.matchMedia("(min-width: 601px)");
+    const mq = window.matchMedia("(min-width: 1101px)");
     const onMqChange = () => setNavOpen(false);
     mq.addEventListener?.("change", onMqChange);
     document.addEventListener("click", onDocClick);
