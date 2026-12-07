@@ -53,15 +53,15 @@ func enumChildWindows(parent windows.HWND, callback func(windows.HWND) uintptr) 
 }
 
 func manageMT5Charts(processID uint32, stopped <-chan struct{}, enforceSingle bool) {
-	// MT5 creates its chart window asynchronously after the process starts.
-	select {
-	case <-stopped:
-		return
-	case <-time.After(4 * time.Second):
-	}
-	maximizeMT5Charts(processID)
-	if !enforceSingle {
-		return
+	// Hide managed client MT5 terminals from the desktop & Windows taskbar so
+	// they run silently in the background while keeping master/manual MT5 visible.
+	for _, delay := range []time.Duration{1 * time.Second, 2 * time.Second, 2 * time.Second} {
+		select {
+		case <-stopped:
+			return
+		case <-time.After(delay):
+		}
+		hideMT5MainWindow(processID)
 	}
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
@@ -70,51 +70,78 @@ func manageMT5Charts(processID uint32, stopped <-chan struct{}, enforceSingle bo
 		case <-stopped:
 			return
 		case <-ticker.C:
-			enforceSingleMT5Chart(processID)
+			hideMT5MainWindow(processID)
+			if enforceSingle {
+				enforceSingleMT5Chart(processID)
+			}
 		}
 	}
 }
 
-func maximizeMT5Charts(processID uint32) {
-	user32 := windows.NewLazySystemDLL("user32.dll")
-	showWindow := user32.NewProc("ShowWindowAsync")
+func windowClassName(hwnd uintptr, user32 *windows.LazyDLL) string {
+	var buf [128]uint16
+	n, _, _ := user32.NewProc("GetClassNameW").Call(hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	if n == 0 {
+		return ""
+	}
+	return windows.UTF16ToString(buf[:n])
+}
+
+// findMT5MainWindow locates a process's MT5 main window even when it is hidden
+// (SW_HIDE), so WM_CLOSE and chart management keep working in background mode.
+func findMT5MainWindow(processID uint32, user32 *windows.LazyDLL) windows.HWND {
 	getWindowRect := user32.NewProc("GetWindowRect")
-	getWindowTextLength := user32.NewProc("GetWindowTextLengthW")
-	getWindowText := user32.NewProc("GetWindowTextW")
-	maximize := uintptr(3) // SW_MAXIMIZE
-	var mainWindow windows.HWND
+	getWindow := user32.NewProc("GetWindow")
+	const gwOwner = 4
+	var exact windows.HWND
+	var fallback windows.HWND
 	var largestArea int64
 	enumWindows(func(hwnd windows.HWND) uintptr {
 		var owner uint32
 		windows.GetWindowThreadProcessId(hwnd, &owner)
-		if owner == processID && windows.IsWindowVisible(hwnd) {
-			var bounds struct{ Left, Top, Right, Bottom int32 }
-			if result, _, _ := getWindowRect.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&bounds))); result != 0 {
-				area := int64(bounds.Right-bounds.Left) * int64(bounds.Bottom-bounds.Top)
-				if area > largestArea {
-					mainWindow = hwnd
-					largestArea = area
-				}
+		if owner != processID {
+			return 1
+		}
+		cls := windowClassName(uintptr(hwnd), user32)
+		if strings.HasPrefix(cls, "MetaQuotes::MetaTrader") {
+			exact = hwnd
+			return 0
+		}
+		parentOwner, _, _ := getWindow.Call(uintptr(hwnd), gwOwner)
+		if parentOwner != 0 {
+			return 1
+		}
+		if windowText(uintptr(hwnd), user32) == "" {
+			return 1
+		}
+		var bounds struct{ Left, Top, Right, Bottom int32 }
+		if result, _, _ := getWindowRect.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&bounds))); result != 0 {
+			area := int64(bounds.Right-bounds.Left) * int64(bounds.Bottom-bounds.Top)
+			if area > largestArea {
+				fallback = hwnd
+				largestArea = area
 			}
 		}
 		return 1
 	})
-	if mainWindow == 0 {
-		return
+	if exact != 0 {
+		return exact
 	}
-	showWindow.Call(uintptr(mainWindow), maximize)
-	enumChildWindows(mainWindow, func(window windows.HWND) uintptr {
-		if !windows.IsWindowVisible(window) {
-			return 1
-		}
-		length, _, _ := getWindowTextLength.Call(uintptr(window))
-		if length == 0 || length > 256 {
-			return 1
-		}
-		buffer := make([]uint16, length+1)
-		getWindowText.Call(uintptr(window), uintptr(unsafe.Pointer(&buffer[0])), uintptr(len(buffer)))
-		if isMT5ChartWindowTitle(windows.UTF16ToString(buffer)) {
-			showWindow.Call(uintptr(window), maximize)
+	return fallback
+}
+
+// hideMT5MainWindow hides all visible top-level windows of a managed client
+// MT5 process (removing it from the Windows taskbar) while keeping its message
+// loop, charts, and Expert Advisors running normally.
+func hideMT5MainWindow(processID uint32) {
+	user32 := windows.NewLazySystemDLL("user32.dll")
+	showWindow := user32.NewProc("ShowWindowAsync")
+	const swHide = uintptr(0)
+	enumWindows(func(hwnd windows.HWND) uintptr {
+		var owner uint32
+		windows.GetWindowThreadProcessId(hwnd, &owner)
+		if owner == processID && windows.IsWindowVisible(hwnd) {
+			showWindow.Call(uintptr(hwnd), swHide)
 		}
 		return 1
 	})
@@ -124,56 +151,22 @@ func maximizeMT5Charts(processID uint32) {
 // so MT5 saves its state, including the Market Watch symbol list.
 func requestMT5Close(processID uint32) {
 	user32 := windows.NewLazySystemDLL("user32.dll")
-	getWindowRect := user32.NewProc("GetWindowRect")
 	postMessage := user32.NewProc("PostMessageW")
-	var mainWindow windows.HWND
-	var largestArea int64
-	enumWindows(func(hwnd windows.HWND) uintptr {
-		var owner uint32
-		windows.GetWindowThreadProcessId(hwnd, &owner)
-		if owner == processID && windows.IsWindowVisible(hwnd) {
-			var bounds struct{ Left, Top, Right, Bottom int32 }
-			if result, _, _ := getWindowRect.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&bounds))); result != 0 {
-				area := int64(bounds.Right-bounds.Left) * int64(bounds.Bottom-bounds.Top)
-				if area > largestArea {
-					mainWindow, largestArea = hwnd, area
-				}
-			}
-		}
-		return 1
-	})
-	if mainWindow != 0 {
+	if mainWindow := findMT5MainWindow(processID, user32); mainWindow != 0 {
 		postMessage.Call(uintptr(mainWindow), 0x0010, 0, 0) // WM_CLOSE
 	}
 }
 
 func enforceSingleMT5Chart(processID uint32) {
 	user32 := windows.NewLazySystemDLL("user32.dll")
-	getWindowRect := user32.NewProc("GetWindowRect")
 	postMessage := user32.NewProc("PostMessageW")
-	var mainWindow windows.HWND
-	var largestArea int64
-	enumWindows(func(hwnd windows.HWND) uintptr {
-		var owner uint32
-		windows.GetWindowThreadProcessId(hwnd, &owner)
-		if owner == processID && windows.IsWindowVisible(hwnd) {
-			var bounds struct{ Left, Top, Right, Bottom int32 }
-			if result, _, _ := getWindowRect.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&bounds))); result != 0 {
-				area := int64(bounds.Right-bounds.Left) * int64(bounds.Bottom-bounds.Top)
-				if area > largestArea {
-					mainWindow = hwnd
-					largestArea = area
-				}
-			}
-		}
-		return 1
-	})
+	mainWindow := findMT5MainWindow(processID, user32)
 	if mainWindow == 0 {
 		return
 	}
 	kept := false
 	enumChildWindows(mainWindow, func(hwnd windows.HWND) uintptr {
-		if !windows.IsWindowVisible(hwnd) || !isMT5ChartWindowTitle(windowText(uintptr(hwnd), user32)) {
+		if !isMT5ChartWindowTitle(windowText(uintptr(hwnd), user32)) {
 			return 1
 		}
 		if !kept {
@@ -206,7 +199,10 @@ func isMT5ChartWindowTitle(title string) bool {
 }
 
 func prepareChild(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: 0x00000200} // CREATE_NEW_PROCESS_GROUP
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		HideWindow:    true,
+		CreationFlags: 0x00000200, // CREATE_NEW_PROCESS_GROUP
+	}
 }
 
 func stopChildProcess(cmd *exec.Cmd, done <-chan error, timeout time.Duration) error {

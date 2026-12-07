@@ -442,6 +442,7 @@ func (w *worker) bootstrapAccountSymbols(terminal, accountDir, iniPath string, l
 	if cmd == nil {
 		return "", ""
 	}
+	go manageMT5Charts(uint32(cmd.Process.Pid), done, false)
 	defer w.killTerminalsIn(accountDir)
 	deadline := time.After(60 * time.Second)
 	tick := time.NewTicker(300 * time.Millisecond)
