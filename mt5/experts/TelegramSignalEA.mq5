@@ -1177,11 +1177,11 @@ void ProcessSignal(const string item)
    double risk_money_per_leg = 0.0;
    if(LotMode == LOT_RISK_PERCENT && RiskPercent > 0.0)
      {
-      // Equity and OrderCalcProfit are both expressed in this account's deposit
+      // Balance and OrderCalcProfit are both expressed in this account's deposit
       // currency, so this sizing also works for cent, IDR, and other currencies.
-      double equity = AccountInfoDouble(ACCOUNT_EQUITY);
-      if(equity > 0.0)
-         risk_money_per_leg = equity * RiskPercent / 100.0 / MathMax(1, order_count);
+      double balance = AccountInfoDouble(ACCOUNT_BALANCE);
+      if(balance > 0.0)
+         risk_money_per_leg = balance * RiskPercent / 100.0 / MathMax(1, order_count);
      }
 
    if(order_count > 1 && AccountInfoInteger(ACCOUNT_MARGIN_MODE) != ACCOUNT_MARGIN_MODE_RETAIL_HEDGING)
