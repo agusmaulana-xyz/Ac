@@ -400,19 +400,52 @@ func sanitizeCSMessageLimit(message string, max int) string {
 	return message
 }
 func (api customerServiceAPI) accountContext(ctx context.Context, id int64) ([]map[string]any, error) {
-	rows, err := api.pool.Query(ctx, `SELECT label,active,plan,execution_mode FROM mt5_accounts WHERE owner_id=$1 ORDER BY id`, id)
+	rows, err := api.pool.Query(ctx, `
+		SELECT a.label, a.active, a.plan, a.execution_mode,
+		       COALESCE(a.ea_mode, 'SERVER'),
+		       COALESCE(a.custom_ea_name, ''),
+		       COALESCE(a.custom_ea_symbol, ''),
+		       COALESCE(a.custom_ea_paused, 0),
+		       a.rental_expires_at,
+		       COALESCE(p.active, 0),
+		       COALESCE(p.login_status, ''),
+		       COALESCE(p.status, '')
+		FROM mt5_accounts AS a
+		LEFT JOIN managed_copy_profiles AS p ON p.account_id = a.id
+		WHERE a.owner_id = $1
+		ORDER BY a.id
+	`, id)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []map[string]any{}
 	for rows.Next() {
-		var label, plan, mode string
-		var active bool
-		if err := rows.Scan(&label, &active, &plan, &mode); err != nil {
+		var label, plan, mode, eaMode, eaName, eaSymbol, loginStatus, workerStatus string
+		var active, eaPaused, copyActive bool
+		var rentalExpires sql.NullString
+		if err := rows.Scan(&label, &active, &plan, &mode, &eaMode, &eaName, &eaSymbol, &eaPaused, &rentalExpires, &copyActive, &loginStatus, &workerStatus); err != nil {
 			return nil, err
 		}
-		out = append(out, map[string]any{"label": label, "active": active, "plan": plan, "execution_mode": mode})
+		item := map[string]any{
+			"label":          label,
+			"active":         active,
+			"plan":           plan,
+			"execution_mode": mode,
+			"ea_mode":        eaMode,
+			"copy_active":    copyActive,
+			"login_status":   loginStatus,
+			"worker_status":  workerStatus,
+		}
+		if eaMode == "CUSTOM" {
+			item["custom_ea_name"] = eaName
+			item["custom_ea_symbol"] = eaSymbol
+			item["custom_ea_paused"] = eaPaused
+		}
+		if rentalExpires.Valid && strings.TrimSpace(rentalExpires.String) != "" {
+			item["rental_expires_at"] = rentalExpires.String
+		}
+		out = append(out, item)
 	}
 	return out, rows.Err()
 }
