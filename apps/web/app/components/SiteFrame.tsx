@@ -225,6 +225,18 @@ export function SiteFrame({ children }: { children: React.ReactNode }) {
             desc="Kelola katalog EA"
           />
           <NavLink
+            href="/dashboard#redeem-codes-admin"
+            active={pathname === "/dashboard" && hash === "#redeem-codes-admin"}
+            title="Kode Redeem"
+            desc="Akun server gratis"
+          />
+          <NavLink
+            href="/leaderboard"
+            active={pathname === "/leaderboard"}
+            title="Leaderboard EA"
+            desc="Peringkat profit EA"
+          />
+          <NavLink
             href="/parser-test"
             active={pathname === "/parser-test"}
             title="Parser test"
@@ -275,6 +287,12 @@ export function SiteFrame({ children }: { children: React.ReactNode }) {
             active={pathname === "/ea-catalog"}
             title="Catalog EA"
             desc="Daftar Expert Advisor"
+          />
+          <NavLink
+            href="/leaderboard"
+            active={pathname === "/leaderboard"}
+            title="Leaderboard EA"
+            desc="Peringkat profit EA"
           />
           <NavLink
             href="/#performance"
@@ -339,6 +357,12 @@ export function SiteFrame({ children }: { children: React.ReactNode }) {
           active={pathname === "/ea-catalog"}
           title="Catalog EA"
           desc="Daftar Expert Advisor"
+        />
+        <NavLink
+          href="/leaderboard"
+          active={pathname === "/leaderboard"}
+          title="Leaderboard EA"
+          desc="Peringkat profit EA"
         />
         <NavLink
           href="/#approach"

@@ -132,6 +132,8 @@ func NewHandler(pool *dbstore.Pool, cfg ServerConfig) http.Handler {
 	payments.register(mux)
 	settingsAPI{pool: pool, appEnv: cfg.Environment, eaAPIKey: cfg.EAAPIKey, geminiAPIKey: cfg.GeminiAPIKey, geminiModel: cfg.GeminiModel}.register(mux)
 	eaCatalogAPI{pool: pool}.register(mux)
+	redeemCodesAPI{pool: pool}.register(mux)
+	eaLeaderboardAPI{pool: pool}.register(mux)
 	dashboardAPI{pool: pool, state: eaSnapshot.state, telegram: cfg.TelegramManager, geminiKey: cfg.GeminiAPIKey, geminiModel: cfg.GeminiModel, websocketOrigin: cfg.WebSocketOrigins}.register(mux)
 	parser := parserAPI{pool: pool, key: cfg.GeminiAPIKey, model: cfg.GeminiModel, timeout: 12 * time.Second, retries: 2, regexFallback: true}
 	telegramAPI{pool: pool, manager: cfg.TelegramManager, parser: parser}.register(mux)

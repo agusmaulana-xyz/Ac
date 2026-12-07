@@ -11,6 +11,7 @@ import {
   type Tone,
 } from "../lib/format";
 import { AccountPerformanceDetails } from "./AccountPerformanceDetails";
+import { ClientRedeemPanel } from "./ClientRedeemPanel";
 
 type Plan = {
   name: string;
@@ -1900,6 +1901,8 @@ export function AccountPanel() {
         </p>
         <p className="muted" aria-live="polite">{realtimeStatus}</p>
       </section>
+
+      <ClientRedeemPanel onRedeemed={() => void loadAccounts()} />
 
       <section>
         <h2>Akun Copy Trading Anda</h2>

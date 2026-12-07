@@ -248,6 +248,7 @@ CREATE TABLE IF NOT EXISTS mt5_accounts (
     custom_ea_paused INTEGER NOT NULL DEFAULT 0,
     custom_ea_symbol VARCHAR(64),
     broker_symbols TEXT,
+    initial_balance FLOAT,
     FOREIGN KEY(owner_id) REFERENCES client_users (id) ON DELETE CASCADE,
     CONSTRAINT ux_mt5_owner_server_login UNIQUE (owner_id, server, login)
 );
@@ -436,3 +437,29 @@ CREATE TABLE IF NOT EXISTS ea_catalog (
 );
 
 CREATE INDEX IF NOT EXISTS ix_ea_catalog_published_order ON ea_catalog(is_published, sort_order, id DESC);
+
+CREATE TABLE IF NOT EXISTS redeem_codes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code VARCHAR(64) NOT NULL UNIQUE,
+    plan VARCHAR(16) NOT NULL DEFAULT 'RENTAL',
+    rental_days INTEGER NOT NULL DEFAULT 30,
+    max_uses INTEGER NOT NULL DEFAULT 1,
+    used_count INTEGER NOT NULL DEFAULT 0,
+    expires_at TEXT,
+    active INTEGER NOT NULL DEFAULT 1,
+    note VARCHAR(240) NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS ix_redeem_codes_active_created ON redeem_codes(active, id DESC);
+
+CREATE TABLE IF NOT EXISTS redeem_code_redemptions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    account_id INTEGER,
+    redeemed_at TEXT NOT NULL,
+    FOREIGN KEY(code_id) REFERENCES redeem_codes (id) ON DELETE CASCADE,
+    FOREIGN KEY(user_id) REFERENCES client_users (id) ON DELETE CASCADE,
+    CONSTRAINT ux_redeem_code_user UNIQUE (code_id, user_id)
+);

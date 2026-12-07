@@ -723,6 +723,9 @@ func (api copierAPI) reportAccount(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "Laporan akun MT5 tidak dapat disimpan")
 		return
 	}
+	if payload.Balance > 0 {
+		_, _ = tx.Exec(ctx, `UPDATE mt5_accounts SET initial_balance = $2 WHERE id = $1 AND (initial_balance IS NULL OR initial_balance <= 0)`, accountID, payload.Balance)
+	}
 	for _, deal := range payload.Deals {
 		_, err = tx.Exec(ctx, `
 			INSERT INTO mt5_history_deals (

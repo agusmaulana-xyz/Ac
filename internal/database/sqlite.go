@@ -165,6 +165,36 @@ func ensureSchema(ctx context.Context, filename string) error {
 			return fmt.Errorf("migrasi kolom ea_catalog.%s: %w", migration.column, err)
 		}
 	}
+	if _, err := db.ExecContext(ctx, `ALTER TABLE mt5_accounts ADD COLUMN initial_balance FLOAT`); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column name") {
+		return fmt.Errorf("migrasi kolom mt5_accounts.initial_balance: %w", err)
+	}
+	if _, err := db.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS redeem_codes (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			code VARCHAR(64) NOT NULL UNIQUE,
+			plan VARCHAR(16) NOT NULL DEFAULT 'RENTAL',
+			rental_days INTEGER NOT NULL DEFAULT 30,
+			max_uses INTEGER NOT NULL DEFAULT 1,
+			used_count INTEGER NOT NULL DEFAULT 0,
+			expires_at TEXT,
+			active INTEGER NOT NULL DEFAULT 1,
+			note VARCHAR(240) NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL
+		);
+		CREATE INDEX IF NOT EXISTS ix_redeem_codes_active_created ON redeem_codes(active, id DESC);
+		CREATE TABLE IF NOT EXISTS redeem_code_redemptions (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			code_id INTEGER NOT NULL,
+			user_id INTEGER NOT NULL,
+			account_id INTEGER,
+			redeemed_at TEXT NOT NULL,
+			FOREIGN KEY(code_id) REFERENCES redeem_codes (id) ON DELETE CASCADE,
+			FOREIGN KEY(user_id) REFERENCES client_users (id) ON DELETE CASCADE,
+			CONSTRAINT ux_redeem_code_user UNIQUE (code_id, user_id)
+		);
+	`); err != nil {
+		return fmt.Errorf("inisialisasi tabel redeem_codes: %w", err)
+	}
 	if eaCatalogExists == 0 || count == 0 {
 		now := time.Now().UTC().Format(time.RFC3339)
 		_, _ = db.ExecContext(ctx, `

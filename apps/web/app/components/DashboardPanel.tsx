@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { ApiError, apiRequest } from "../lib/api";
 import { AdminEaCatalogPanel } from "./AdminEaCatalogPanel";
+import { AdminRedeemCodesPanel } from "./AdminRedeemCodesPanel";
 import {
   formatInteger,
   formatLots,
@@ -1326,6 +1327,8 @@ export function DashboardPanel() {
         </section>
 
         <AdminEaCatalogPanel />
+
+        <AdminRedeemCodesPanel />
 
         <section id="settings">
           <span className="eyebrow">Risk &amp; configuration</span>

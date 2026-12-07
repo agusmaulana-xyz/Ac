@@ -2414,3 +2414,144 @@ footer {
   font-size: 12px;
   letter-spacing: .01em;
 }
+
+
+/* ---------- Redeem Code & EA Leaderboard ---------- */
+.redeem-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  align-items: end;
+  margin-top: 14px;
+}
+.redeem-grid label {
+  display: grid;
+  gap: 6px;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 650;
+}
+.redeem-grid__actions {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: flex-end;
+}
+@media (max-width: 960px) {
+  .redeem-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 560px) {
+  .redeem-grid {
+    grid-template-columns: 1fr;
+  }
+  .redeem-grid__actions button {
+    width: 100%;
+  }
+}
+
+.lb-podium {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+  align-items: stretch;
+}
+.lb-podium-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px 22px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--panel);
+  box-shadow: var(--shadow-soft);
+}
+.lb-podium-card--rank-1 {
+  border-color: color-mix(in srgb, var(--gold) 58%, var(--line));
+  background: linear-gradient(155deg, color-mix(in srgb, var(--gold) 10%, var(--panel-raised)), var(--panel));
+}
+.lb-podium-card__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.lb-podium-card__head h2 {
+  margin: 0 0 4px;
+  font-size: 18px;
+}
+.lb-podium-card__head p {
+  margin: 0;
+  font-size: 12.5px;
+}
+.lb-podium-card__profit {
+  display: grid;
+  gap: 2px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel-raised);
+}
+.lb-podium-card__profit span {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+}
+.lb-podium-card__profit strong {
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+}
+.lb-podium-card__profit small {
+  font-size: 12px;
+  font-weight: 700;
+}
+.lb-rank-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 800;
+  border: 1px solid var(--line);
+  background: var(--panel-raised);
+  color: var(--ink);
+}
+.lb-rank-badge--1 {
+  border-color: rgb(242 196 56 / 65%);
+  background: rgb(242 196 56 / 18%);
+  color: var(--gold);
+}
+.lb-rank-badge--2 {
+  border-color: rgb(186 204 220 / 55%);
+  background: rgb(186 204 220 / 16%);
+  color: #cbd5e1;
+}
+.lb-rank-badge--3 {
+  border-color: rgb(217 119 6 / 55%);
+  background: rgb(217 119 6 / 16%);
+  color: #f59e0b;
+}
+:root[data-theme="light"] .lb-rank-badge--1 { color: #9a6700; }
+:root[data-theme="light"] .lb-rank-badge--2 { color: #475569; }
+:root[data-theme="light"] .lb-rank-badge--3 { color: #b45309; }
+.lb-account-cell {
+  display: grid;
+  gap: 2px;
+  min-width: 180px;
+}
+.lb-account-cell span {
+  font-size: 12px;
+}
+.lb-account-cell small {
+  font-size: 11px;
+}
+@media (max-width: 960px) {
+  .lb-podium {
+    grid-template-columns: 1fr;
+  }
+}
