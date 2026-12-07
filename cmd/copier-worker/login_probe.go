@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	probeTimeout    = 90 * time.Second
+	probeTimeout    = 150 * time.Second
 	probeStatusFile = "algentra-login-probe.json"
 	probeDirName    = "_probe"
 )
@@ -287,7 +287,7 @@ func (w *worker) probeLogin(check loginCheck, forceBootstrap bool) (bool, string
 			case seen && last.Message != "" && !strings.Contains(strings.ToLower(last.Message), "menunggu koneksi broker"):
 				return false, last.Message
 			default:
-				return false, "Terminal MT5 terbuka tetapi tidak pernah mencoba login ke broker dalam 90 detik. Periksa nama server dan konfigurasi startup terminal."
+				return false, "Terminal MT5 terbuka tetapi tidak pernah mencoba login ke broker dalam 150 detik. Periksa nama server dan konfigurasi startup terminal."
 			}
 		case <-tick.C:
 		}
