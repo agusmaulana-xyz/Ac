@@ -171,14 +171,13 @@ func (api eaSignalAPI) pending(w http.ResponseWriter, r *http.Request) {
 			}
 			continue
 		}
-		mode, ok := data["execution_mode"].(string)
-		if !ok || mode != "SINGLE" && mode != "PARTIAL" {
-			mode = entryMode
-			if rrCfg.Mode == "TP_MAX" || rrCfg.Mode == "FIXED_PIPS" {
-				mode = "SINGLE"
-			} else if rrCfg.Mode == "PARTIAL" {
-				mode = "PARTIAL"
-			}
+		mode := entryMode
+		if rrCfg.Mode == "TP_MAX" || rrCfg.Mode == "FIXED_PIPS" {
+			mode = "SINGLE"
+		} else if rrCfg.Mode == "PARTIAL" {
+			mode = "PARTIAL"
+		}
+		if prevMode, _ := data["execution_mode"].(string); prevMode != mode || data["rr_mode"] != rrCfg.Mode {
 			data["execution_mode"] = mode
 			data["rr_mode"] = rrCfg.Mode
 			encoded, err := json.Marshal(data)

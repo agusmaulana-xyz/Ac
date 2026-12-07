@@ -241,6 +241,80 @@ func TestNonSignalsAreIgnored(t *testing.T) {
 	}
 }
 
+func TestRRModeShapesParserOutput(t *testing.T) {
+	rawBuy := "Gold Buy Now: 3755 - 3750 SL: 3745 TP1: 3760 TP2: 3765"
+	base := fallbackClassification(rawBuy)
+
+	// 1. TP_MAX -> only max TP (3765) + SL (3745)
+	tpMaxSettings := parserSettings{
+		threshold: 0.75,
+		mapping:   map[string]string{"GOLD": "XAUUSD", "XAUUSD": "XAUUSD"},
+		rrMode:    "TP_MAX",
+	}
+	cMax := applyRRModeToClassification(base, tpMaxSettings)
+	status, _, norm, reason := validateParserClassification(cMax, tpMaxSettings)
+	if status != "PENDING" {
+		t.Fatalf("TP_MAX status=%s reason=%s", status, reason)
+	}
+	if !reflect.DeepEqual(cMax.TP, []float64{3765}) {
+		t.Fatalf("TP_MAX tp=%v, want [3765]", cMax.TP)
+	}
+	if !equalFloatPtr(cMax.SL, floatPtr(3745)) {
+		t.Fatalf("TP_MAX sl=%v, want 3745", cMax.SL)
+	}
+	wantMaxNorm := "BUY : ENTRY ZONE : 3750–3755 | TP : 3765 | SL : 3745"
+	if norm == nil || *norm != wantMaxNorm {
+		t.Fatalf("TP_MAX normalized=%v, want %q", norm, wantMaxNorm)
+	}
+
+	// 2. PARTIAL -> all TPs (3760, 3765) + entry count indicator
+	partialSettings := parserSettings{
+		threshold: 0.75,
+		mapping:   map[string]string{"GOLD": "XAUUSD", "XAUUSD": "XAUUSD"},
+		rrMode:    "PARTIAL",
+	}
+	cPartial := applyRRModeToClassification(base, partialSettings)
+	status, _, norm, reason = validateParserClassification(cPartial, partialSettings)
+	if status != "PENDING" {
+		t.Fatalf("PARTIAL status=%s reason=%s", status, reason)
+	}
+	if !reflect.DeepEqual(cPartial.TP, []float64{3760, 3765}) {
+		t.Fatalf("PARTIAL tp=%v, want [3760 3765]", cPartial.TP)
+	}
+	wantPartialNorm := "BUY : ENTRY ZONE : 3750–3755 | TP : 3760, 3765 (2 entries) | SL : 3745"
+	if norm == nil || *norm != wantPartialNorm {
+		t.Fatalf("PARTIAL normalized=%v, want %q", norm, wantPartialNorm)
+	}
+
+	// 3. FIXED_PIPS -> clears raw TP/SL and displays fixed pips
+	fixedSettings := parserSettings{
+		threshold: 0.75,
+		mapping:   map[string]string{"GOLD": "XAUUSD", "XAUUSD": "XAUUSD"},
+		rrMode:    "FIXED_PIPS",
+		rrTPPips:  100,
+		rrSLPips:  50,
+	}
+	cFixed := applyRRModeToClassification(base, fixedSettings)
+	status, _, norm, reason = validateParserClassification(cFixed, fixedSettings)
+	if status != "PENDING" {
+		t.Fatalf("FIXED_PIPS status=%s reason=%s", status, reason)
+	}
+	if len(cFixed.TP) != 0 || cFixed.SL != nil {
+		t.Fatalf("FIXED_PIPS expected empty raw TP/SL, got tp=%v sl=%v", cFixed.TP, cFixed.SL)
+	}
+	wantFixedNorm := "BUY : ENTRY ZONE : 3750–3755 | TP : 100 pips | SL : 50 pips (FIXED)"
+	if norm == nil || *norm != wantFixedNorm {
+		t.Fatalf("FIXED_PIPS normalized=%v, want %q", norm, wantFixedNorm)
+	}
+
+	// 4. SELL in TP_MAX -> picks lowest TP (3748)
+	rawSell := "XAUUSD Sell NOW 3778 - 3782 SL: 3793 TP1: 3773 TP2: 3760 TP3: 3748"
+	cSell := applyRRModeToClassification(fallbackClassification(rawSell), tpMaxSettings)
+	if !reflect.DeepEqual(cSell.TP, []float64{3748}) {
+		t.Fatalf("SELL TP_MAX tp=%v, want [3748]", cSell.TP)
+	}
+}
+
 func equalFloatPtr(a, b *float64) bool {
 	if a == nil && b == nil {
 		return true

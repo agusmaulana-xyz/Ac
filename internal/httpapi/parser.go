@@ -85,8 +85,9 @@ func (api parserAPI) test(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	settings := readParserSettings(ctx, api.pool)
+	classification = applyRRModeToClassification(classification, settings)
 	status, symbol, normalized, reason := validateParserClassification(classification, settings)
-	writeJSON(w, 200, map[string]any{"classification": classification, "status": status, "symbol": symbol, "normalized_text": normalized, "validation_reason": reason})
+	writeJSON(w, 200, map[string]any{"classification": classification, "status": status, "symbol": symbol, "normalized_text": normalized, "validation_reason": reason, "rr_mode": settings.rrMode})
 }
 
 func parserStructuredEnough(message string, c signalClassification) bool {
@@ -281,11 +282,20 @@ type parserSettings struct {
 	threshold    float64
 	allowUpdates bool
 	mapping      map[string]string
+	rrMode       string
+	rrTPPips     float64
+	rrSLPips     float64
 }
 
 func readParserSettings(ctx context.Context, pool *dbstore.Pool) parserSettings {
-	s := parserSettings{threshold: .75, mapping: map[string]string{"XAUUSD": "XAUUSD", "GOLD": "XAUUSD", "XAU": "XAUUSD", "EMAS": "XAUUSD"}}
-	rows, err := pool.Query(ctx, `SELECT key,value FROM settings WHERE key IN ('confidence_threshold','allow_updates','symbol_mapping')`)
+	s := parserSettings{
+		threshold: .75,
+		mapping:   map[string]string{"XAUUSD": "XAUUSD", "GOLD": "XAUUSD", "XAU": "XAUUSD", "EMAS": "XAUUSD"},
+		rrMode:    "PARTIAL",
+		rrTPPips:  100.0,
+		rrSLPips:  50.0,
+	}
+	rows, err := pool.Query(ctx, `SELECT key,value FROM settings WHERE key IN ('confidence_threshold','allow_updates','symbol_mapping','rr_mode','rr_tp_pips','rr_sl_pips')`)
 	if err != nil {
 		return s
 	}
@@ -310,9 +320,48 @@ func readParserSettings(ctx context.Context, pool *dbstore.Pool) parserSettings 
 					s.mapping[strings.ToUpper(a)] = strings.ToUpper(b)
 				}
 			}
+		case "rr_mode":
+			var mode string
+			if json.Unmarshal([]byte(v), &mode) == nil {
+				mode = strings.ToUpper(strings.TrimSpace(mode))
+				if mode == "PARTIAL" || mode == "TP_MAX" || mode == "FIXED_PIPS" {
+					s.rrMode = mode
+				}
+			}
+		case "rr_tp_pips":
+			var n float64
+			if json.Unmarshal([]byte(v), &n) == nil && !math.IsNaN(n) && !math.IsInf(n, 0) && n >= 1 && n <= 100000 {
+				s.rrTPPips = n
+			}
+		case "rr_sl_pips":
+			var n float64
+			if json.Unmarshal([]byte(v), &n) == nil && !math.IsNaN(n) && !math.IsInf(n, 0) && n >= 1 && n <= 100000 {
+				s.rrSLPips = n
+			}
 		}
 	}
 	return s
+}
+
+// applyRRModeToClassification shapes parsed TP/SL targets according to the
+// active Risk/Reward setting:
+//   - TP_MAX: keeps only the single farthest TP (highest for BUY, lowest for SELL) + SL
+//   - PARTIAL: keeps all TPs so EA opens one entry per TP
+//   - FIXED_PIPS: clears raw signal TP/SL so EA applies configured fixed pips
+func applyRRModeToClassification(c signalClassification, s parserSettings) signalClassification {
+	if !c.IsSignal || c.Type != "NEW_SIGNAL" {
+		return c
+	}
+	switch strings.ToUpper(strings.TrimSpace(s.rrMode)) {
+	case "TP_MAX":
+		if len(c.TP) > 1 {
+			c.TP = selectTargetsForRR(c.TP, c.Action, "TP_MAX")
+		}
+	case "FIXED_PIPS":
+		c.TP = []float64{}
+		c.SL = nil
+	}
+	return c
 }
 
 var parserBuy = regexp.MustCompile(`(?i)(?:\b(?:BUY|LONG|BELI)\b|(?:شراء|اشترِ|اشتري|أشترِ|أشتري))`)
@@ -743,6 +792,7 @@ func validateParserClassification(c signalClassification, s parserSettings) (str
 	if !parserResolvedSymbolPattern.MatchString(symbol) {
 		return "REJECTED", &symbol, nil, "Nama simbol hasil pemetaan tidak valid"
 	}
+	c = applyRRModeToClassification(c, s)
 	parts := []string{}
 	if c.EntryLow != nil {
 		parts = append(parts, fmt.Sprintf("ENTRY ZONE : %g–%g", *c.EntryLow, *c.EntryHigh))
@@ -751,15 +801,32 @@ func validateParserClassification(c signalClassification, s parserSettings) (str
 	} else if *c.OrderType == "MARKET" {
 		parts = append(parts, "MARKET")
 	}
-	if len(c.TP) > 0 {
-		v := []string{}
-		for _, x := range c.TP {
-			v = append(v, strconv.FormatFloat(x, 'g', -1, 64))
+	rrMode := strings.ToUpper(strings.TrimSpace(s.rrMode))
+	if rrMode == "FIXED_PIPS" {
+		tpPips := s.rrTPPips
+		slPips := s.rrSLPips
+		if tpPips <= 0 {
+			tpPips = 100
 		}
-		parts = append(parts, "TP : "+strings.Join(v, ", "))
-	}
-	if c.SL != nil {
-		parts = append(parts, fmt.Sprintf("SL : %g", *c.SL))
+		if slPips <= 0 {
+			slPips = 50
+		}
+		parts = append(parts, fmt.Sprintf("TP : %g pips | SL : %g pips (FIXED)", tpPips, slPips))
+	} else {
+		if len(c.TP) > 0 {
+			v := []string{}
+			for _, x := range c.TP {
+				v = append(v, strconv.FormatFloat(x, 'g', -1, 64))
+			}
+			tpText := "TP : " + strings.Join(v, ", ")
+			if rrMode == "PARTIAL" && len(c.TP) > 1 {
+				tpText += fmt.Sprintf(" (%d entries)", len(c.TP))
+			}
+			parts = append(parts, tpText)
+		}
+		if c.SL != nil {
+			parts = append(parts, fmt.Sprintf("SL : %g", *c.SL))
+		}
 	}
 	normalized := a + " : " + strings.Join(parts, " | ")
 	return "PENDING", &symbol, &normalized, "Signal valid"

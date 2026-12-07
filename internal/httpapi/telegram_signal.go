@@ -131,7 +131,9 @@ func (api telegramAPI) processTelegramMessage(parent context.Context, message te
 			classification = parsed
 		}
 	}
-	status, symbol, normalized, reason := validateParserClassification(classification, readParserSettings(ctx, api.pool))
+	settings := readParserSettings(ctx, api.pool)
+	classification = applyRRModeToClassification(classification, settings)
+	status, symbol, normalized, reason := validateParserClassification(classification, settings)
 	if status == "IGNORED" {
 		return nil
 	}
