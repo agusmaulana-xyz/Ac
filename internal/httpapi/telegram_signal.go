@@ -47,35 +47,42 @@ func (api telegramAPI) processTelegramMessage(parent context.Context, message te
 	if err != nil {
 		return err
 	}
-	rows, err := api.pool.Query(ctx, `SELECT raw_text FROM signals WHERE group_id=$1 ORDER BY created_at DESC,id DESC LIMIT 5`, message.GroupID)
-	if err != nil {
-		return err
-	}
-	recent := make([]string, 0, 5)
-	for rows.Next() {
-		var prior string
-		if err := rows.Scan(&prior); err != nil {
+	// Fast path: classify the standalone message in memory first. If it is
+	// already a complete structured signal, skip the extra DB context query.
+	classification := fallbackClassification(raw)
+	structuredFast := parserStructuredEnough(raw, classification)
+	contextText := ""
+	if !structuredFast {
+		rows, err := api.pool.Query(ctx, `SELECT raw_text FROM signals WHERE group_id=$1 ORDER BY created_at DESC,id DESC LIMIT 5`, message.GroupID)
+		if err != nil {
+			return err
+		}
+		recent := make([]string, 0, 5)
+		for rows.Next() {
+			var prior string
+			if err := rows.Scan(&prior); err != nil {
+				rows.Close()
+				return err
+			}
+			recent = append(recent, prior)
+		}
+		if err := rows.Err(); err != nil {
 			rows.Close()
 			return err
 		}
-		recent = append(recent, prior)
-	}
-	if err := rows.Err(); err != nil {
 		rows.Close()
-		return err
-	}
-	rows.Close()
-	for left, right := 0, len(recent)-1; left < right; left, right = left+1, right-1 {
-		recent[left], recent[right] = recent[right], recent[left]
-	}
-	if message.ReplyText != "" && !containsString(recent, message.ReplyText) {
-		recent = append(recent, message.ReplyText)
-		if len(recent) > 5 {
-			recent = recent[len(recent)-5:]
+		for left, right := 0, len(recent)-1; left < right; left, right = left+1, right-1 {
+			recent[left], recent[right] = recent[right], recent[left]
 		}
+		if message.ReplyText != "" && !containsString(recent, message.ReplyText) {
+			recent = append(recent, message.ReplyText)
+			if len(recent) > 5 {
+				recent = recent[len(recent)-5:]
+			}
+		}
+		contextText = strings.Join(recent, "\n")
 	}
-	contextText := strings.Join(recent, "\n")
-	if !isTelegramSignalCandidate(raw, contextText) {
+	if !structuredFast && !isTelegramSignalCandidate(raw, contextText) {
 		return nil
 	}
 	var duplicateID int64
@@ -104,12 +111,11 @@ func (api telegramAPI) processTelegramMessage(parent context.Context, message te
 	if contextText != "" {
 		prior = &contextText
 	}
-	classification := fallbackClassification(raw)
 	promptContent := parserPromptContent(raw, prior)
 	if parserPromptInjection.MatchString(promptContent) {
 		return nil
 	}
-	if !parserStructuredEnough(raw, classification) && api.parser.key == "" {
+	if !structuredFast && api.parser.key == "" {
 		if !api.parser.regexFallback {
 			return api.saveTelegramSignal(ctx, message, stamp, displayName, raw, nil, nil, nil, contentHash, "FAILED", "ERROR", "Gemini", "Parser gagal: GEMINI_API_KEY belum dikonfigurasi")
 		}
@@ -117,7 +123,7 @@ func (api telegramAPI) processTelegramMessage(parent context.Context, message te
 			classification = fallbackClassification(parserPromptContent(raw, prior))
 		}
 		classification = normalizeParserEntryRange(classification, raw)
-	} else if !parserStructuredEnough(raw, classification) {
+	} else if !structuredFast {
 		parsed, parseErr := api.parser.gemini(ctx, raw, prior)
 		if parseErr != nil {
 			if !api.parser.regexFallback {

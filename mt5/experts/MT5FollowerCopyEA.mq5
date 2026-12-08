@@ -7,7 +7,7 @@
 input string ServerURL = "http://127.0.0.1:8000"; // Portal URL for EA communication
 input string AccountToken = ""; // EA-specific authentication token (separate from web session tokens). 
                                // Stored in database and managed by bot - can be rotated/updated as needed.
-input int PollIntervalMs = 500;
+input int PollIntervalMs = 150;
 input long MagicNumber = 26100301;
 input double VolumeMultiplier = 1.0;
 input double MaxEntryDeviationPercent = 0.0; // 0 disables the late-entry gate for existing master positions

@@ -305,7 +305,7 @@ func (m *Manager) consumeMessages(ctx context.Context) {
 				api := m.api
 				m.mu.RUnlock()
 				if api != nil {
-					replyCtx, replyCancel := context.WithTimeout(ctx, 3*time.Second)
+					replyCtx, replyCancel := context.WithTimeout(ctx, 1200*time.Millisecond)
 					if replies, err := query.NewQuery(api).Messages().GetMessages(replyCtx, message.replyPeer, message.replyID); err == nil && len(replies) > 0 {
 						if reply, ok := replies[0].(*tg.Message); ok {
 							message.ReplyText = strings.TrimSpace(reply.Message)

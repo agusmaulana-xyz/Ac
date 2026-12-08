@@ -125,7 +125,7 @@ func (w *worker) prepareManagedEA(j job, token, terminalDir, name string, report
 	values := []string{
 		"ServerURL=" + "http://" + w.cfg.FeedAddress,
 		"AccountToken=" + token,
-		"PollIntervalMs=250||250||100||5000||N",
+		"PollIntervalMs=120||120||50||5000||N",
 		"MagicNumber=880001||880001||1||880001||N",
 		"VolumeMultiplier=1.0||1.0||0.1||10.0||N",
 		"MaxEntryDeviationPercent=0.0||0.0||0.1||10.0||N",

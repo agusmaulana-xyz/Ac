@@ -43,7 +43,7 @@ func (w *worker) serveManagedFileBridge(c *child) {
 	}
 	base := filepath.Join(commonDir, "algentra-managed-"+strconv.FormatInt(c.accountID, 10))
 	requestPath, responsePath := base+".req", base+".res"
-	ticker := time.NewTicker(40 * time.Millisecond)
+	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		select {

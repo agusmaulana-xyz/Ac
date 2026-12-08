@@ -16,8 +16,8 @@ enum ENUM_LOT_MODE
 
 input string ServerURL = "http://127.0.0.1:8000";
 input string ApiKey = "";
-input int PollIntervalMs = 500;
-input int MasterSnapshotIntervalMs = 500;
+input int PollIntervalMs = 150;
+input int MasterSnapshotIntervalMs = 250;
 input long MagicNumber = 26093001;
 input ENUM_LOT_MODE LotMode = LOT_RISK_PERCENT;
 input double FixedLot = 0.01;
@@ -46,6 +46,7 @@ int g_wins = 0;
 int g_losses = 0;
 ulong g_last_master_snapshot_ms = 0;
 ulong g_last_signal_poll_ms = 0;
+ulong g_last_panel_update_ms = 0;
 
 string TrimTrailingSlash(string value)
   {
@@ -86,7 +87,7 @@ bool HttpRequest(const string method, const string path, const string payload, s
       ArrayResize(data, 0);
 
    ResetLastError();
-   int code = WebRequest(method, url, headers, 5000, data, result, result_headers);
+   int code = WebRequest(method, url, headers, 2500, data, result, result_headers);
    if(code < 200 || code >= 300)
      {
       int error = GetLastError();
@@ -1213,6 +1214,9 @@ void ProcessSignal(const string item)
                          leg, risk_money_per_leg, bid, ask, rr_mode, rr_tp_pips, rr_sl_pips);
      }
    g_signal_count++;
+   PublishMasterSnapshot();
+   UpdatePanel();
+   g_last_panel_update_ms = GetTickCount64();
   }
 
 void PollSignals()
@@ -1293,6 +1297,11 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
                         const MqlTradeRequest &request,
                         const MqlTradeResult &result)
   {
+   if(trans.type == TRADE_TRANSACTION_POSITION)
+     {
+      PublishMasterSnapshot();
+      return;
+     }
    if(trans.type != TRADE_TRANSACTION_DEAL_ADD || trans.deal == 0 || !HistoryDealSelect(trans.deal))
       return;
    long position_id = (long)HistoryDealGetInteger(trans.deal, DEAL_POSITION_ID);
@@ -1312,6 +1321,7 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
      {
       ReportClosedPosition(position_id, trans.deal);
      }
+   PublishMasterSnapshot();
   }
 
 void UpdatePanel()
@@ -1328,14 +1338,14 @@ void UpdatePanel()
 
 int OnInit()
   {
-   if(PollIntervalMs < 100)
+   if(PollIntervalMs < 50)
      {
-      Print("[TelegramSignalEA] PollIntervalMs must be >= 100");
+      Print("[TelegramSignalEA] PollIntervalMs must be >= 50");
       return INIT_PARAMETERS_INCORRECT;
      }
-   if(MasterSnapshotIntervalMs < 100 || MasterSnapshotIntervalMs >= 1000)
+   if(MasterSnapshotIntervalMs < 50 || MasterSnapshotIntervalMs >= 1000)
      {
-      Print("[TelegramSignalEA] MasterSnapshotIntervalMs must be between 100 and 999");
+      Print("[TelegramSignalEA] MasterSnapshotIntervalMs must be between 50 and 999");
       return INIT_PARAMETERS_INCORRECT;
      }
    g_trade.SetExpertMagicNumber((ulong)MagicNumber);
@@ -1375,5 +1385,9 @@ void OnTimer()
       PublishMasterSnapshot();
    if(TimeCurrent() - g_last_heartbeat >= 30)
       SendHeartbeat();
-   UpdatePanel();
+   if(now_ms - g_last_panel_update_ms >= 1000)
+     {
+      UpdatePanel();
+      g_last_panel_update_ms = now_ms;
+     }
   }
