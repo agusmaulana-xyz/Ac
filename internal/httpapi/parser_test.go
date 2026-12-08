@@ -207,6 +207,48 @@ func TestParserHandlesAllRealWorldSignalFormats(t *testing.T) {
 			wantSL:        floatPtr(1.0800),
 			wantTP:        []float64{1.0900, 1.0950, 1.1000},
 		},
+		{
+			name: "18_green_pips_arrow_entry_bulleted_targets_arrow_sl",
+			raw: "🔻 XAUUSD (SELL)\nEntry → 3778\nTargets:\n✅ 3775\n✅ 3772\n✅ 3768\n✅ 3753\n✅ 3758\n✅3748\n\nSL → 3791",
+			wantAction:    "SELL",
+			wantOrderType: "MARKET",
+			wantSymbol:    "XAUUSD",
+			wantEntry:     floatPtr(3778),
+			wantSL:        floatPtr(3791),
+			wantTP:        []float64{3775, 3772, 3768, 3753, 3758, 3748},
+		},
+		{
+			name: "19_star_trading_more_buy_typo_ignored_uses_first_entry",
+			raw: "GOLD BUY 3778\nMORE BUY 4775\n\nTP 3781\nTP 3784\nTP 3788\nTP 3791\nTP 3794\nTP 3797\nTP 3800\nTP 3803\nTP 3806\nTP 3809\n\nSL 3765",
+			wantAction:    "BUY",
+			wantOrderType: "MARKET",
+			wantSymbol:    "XAUUSD",
+			wantEntry:     floatPtr(3778),
+			wantSL:        floatPtr(3765),
+			wantTP:        []float64{3781, 3784, 3788, 3791, 3794, 3797, 3800, 3803, 3806, 3809},
+		},
+		{
+			name: "20_forex_king_checkmark_tp_and_tp_open",
+			raw: "#GOLD SELL 3772-3776\n\n✔️TP 3768\n✔️TP 3762\n✔️TP 3756\n✔️TP 3752\n✔️TP 3745\n✔️TP 3740\n✔️TP 3736\nTP OPEN\nSL 3794",
+			wantAction:    "SELL",
+			wantOrderType: "AUTO",
+			wantSymbol:    "XAUUSD",
+			wantLow:       floatPtr(3772),
+			wantHigh:      floatPtr(3776),
+			wantSL:        floatPtr(3794),
+			wantTP:        []float64{3768, 3762, 3756, 3752, 3745, 3740, 3736},
+		},
+		{
+			name: "21_xauusd_gold_master_8_tps_and_dotted_stop_loss",
+			raw: "XAUUSD Sell NOW 3788/3790\nبيع الذهب\nTake profit ¹: 3785\nTake profit ²: 3783\nTake profit ³: 3779\nTake profit ⁴: 3776\nTake profit ⁵: 3773\nTake profit ⁶: 3770\nTake profit ⁷: 3767\nTake profit ⁸: 3762\n\nStop loss.... 3800\n\nUse Proper Risk Management",
+			wantAction:    "SELL",
+			wantOrderType: "AUTO",
+			wantSymbol:    "XAUUSD",
+			wantLow:       floatPtr(3788),
+			wantHigh:      floatPtr(3790),
+			wantSL:        floatPtr(3800),
+			wantTP:        []float64{3785, 3783, 3779, 3776, 3773, 3770, 3767, 3762},
+		},
 	}
 
 	for _, tc := range cases {
@@ -390,6 +432,43 @@ func TestOutOfScaleTPOrSLIsRejected(t *testing.T) {
 	status, _, _, _ := validateParserClassification(c, settings)
 	if status != "REJECTED" {
 		t.Fatalf("expected REJECTED for absurd TP=1, got %s", status)
+	}
+}
+
+func TestTradingViewTypoSLInFixedPipsAndGeminiTypeNormalization(t *testing.T) {
+	rawTV := "GOLD SELL 3781\nMORE SELL 3784\n\nTP¹ 3778\nTP² 3775\nTP³ 3772\nTP⁴ 3769\nTP⁵ 3766\nTP⁶ 3763\nTP⁷ 3760\nTP⁸ 3757\n\nSL_379"
+	fixedSettings := parserSettings{
+		threshold: 0.75,
+		mapping:   map[string]string{"GOLD": "XAUUSD", "XAUUSD": "XAUUSD"},
+		rrMode:    "FIXED_PIPS",
+		rrTPPips:  200,
+		rrSLPips:  100,
+	}
+	c := fallbackClassification(rawTV)
+	if !parserStructuredEnoughForSettings(rawTV, c, fixedSettings) {
+		t.Fatalf("expected parserStructuredEnoughForSettings=true in FIXED_PIPS mode, got %+v", c)
+	}
+	c = applyRRModeToClassification(c, fixedSettings)
+	status, symbol, norm, reason := validateParserClassification(c, fixedSettings)
+	if status != "PENDING" {
+		t.Fatalf("expected PENDING for Trading View in FIXED_PIPS mode, got %s (%s)", status, reason)
+	}
+	if symbol == nil || *symbol != "XAUUSD" {
+		t.Fatalf("symbol=%v, want XAUUSD", symbol)
+	}
+	wantNorm := "SELL : ENTRY ZONE : 3781–3784 | TP : 200 pips | SL : 100 pips (FIXED)"
+	if norm == nil || *norm != wantNorm {
+		t.Fatalf("normalized=%v, want %q", norm, wantNorm)
+	}
+
+	// Gemini returning type="NEW" instead of "NEW_SIGNAL" must normalize cleanly.
+	geminiJSON := `{"is_signal":true,"type":"NEW","action":"SELL","order_type":"MARKET","symbol":"GOLD","entry":3781,"tp":[3778],"sl":3790,"confidence":1,"reason":"ok"}`
+	parsed, err := unmarshalGeminiClassification(geminiJSON)
+	if err != nil {
+		t.Fatalf("unmarshalGeminiClassification failed: %v", err)
+	}
+	if parsed.Type != "NEW_SIGNAL" {
+		t.Fatalf("expected normalized Type=NEW_SIGNAL, got %q", parsed.Type)
 	}
 }
 

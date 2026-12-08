@@ -49,8 +49,9 @@ func (api telegramAPI) processTelegramMessage(parent context.Context, message te
 	}
 	// Fast path: classify the standalone message in memory first. If it is
 	// already a complete structured signal, skip the extra DB context query.
+	settings := readParserSettings(ctx, api.pool)
 	classification := fallbackClassification(raw)
-	structuredFast := parserStructuredEnough(raw, classification)
+	structuredFast := parserStructuredEnoughForSettings(raw, classification, settings)
 	contextText := ""
 	if !structuredFast {
 		rows, err := api.pool.Query(ctx, `SELECT raw_text FROM signals WHERE group_id=$1 ORDER BY created_at DESC,id DESC LIMIT 5`, message.GroupID)
@@ -137,7 +138,6 @@ func (api telegramAPI) processTelegramMessage(parent context.Context, message te
 			classification = parsed
 		}
 	}
-	settings := readParserSettings(ctx, api.pool)
 	classification = applyRRModeToClassification(classification, settings)
 	status, symbol, normalized, reason := validateParserClassification(classification, settings)
 	if status == "IGNORED" {

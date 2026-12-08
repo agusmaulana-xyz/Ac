@@ -59,10 +59,11 @@ func (api parserAPI) test(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 422, "Data parser tidak valid")
 		return
 	}
+	settings := readParserSettings(ctx, api.pool)
 	classification := fallbackClassification(req.Message)
 	if parserPromptInjection.MatchString(parserPromptContent(req.Message, req.Context)) {
 		classification = notSignal("Teks berisi instruksi manipulatif dan ditolak")
-	} else if !parserStructuredEnough(req.Message, classification) {
+	} else if !parserStructuredEnoughForSettings(req.Message, classification, settings) {
 		if api.key == "" {
 			if !api.regexFallback {
 				writeError(w, http.StatusServiceUnavailable, "GEMINI_API_KEY belum dikonfigurasi")
@@ -84,10 +85,35 @@ func (api parserAPI) test(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	settings := readParserSettings(ctx, api.pool)
 	classification = applyRRModeToClassification(classification, settings)
 	status, symbol, normalized, reason := validateParserClassification(classification, settings)
 	writeJSON(w, 200, map[string]any{"classification": classification, "status": status, "symbol": symbol, "normalized_text": normalized, "validation_reason": reason, "rr_mode": settings.rrMode})
+}
+
+func parserStructuredEnoughForSettings(message string, c signalClassification, s parserSettings) bool {
+	if strings.EqualFold(strings.TrimSpace(s.rrMode), "FIXED_PIPS") {
+		if !c.IsSignal || c.Type != "NEW_SIGNAL" || c.Action == nil || c.Symbol == nil || c.OrderType == nil {
+			return false
+		}
+		// In FIXED_PIPS mode, raw signal TP/SL are discarded and replaced by
+		// configured fixed pips, so a typo in raw SL/TP (e.g. SL_379) should not
+		// block an otherwise valid structured signal.
+		cCopy := c
+		cCopy.TP = nil
+		cCopy.SL = nil
+		if !hasValidDirectionalLevels(cCopy) {
+			return false
+		}
+		if cCopy.EntryLow != nil && cCopy.EntryHigh != nil {
+			return true
+		}
+		if cCopy.Entry != nil {
+			return true
+		}
+		norm := normalizeSignalText(message)
+		return parserMarketNow.MatchString(norm)
+	}
+	return parserStructuredEnough(message, c)
 }
 
 func parserStructuredEnough(message string, c signalClassification) bool {
@@ -217,7 +243,7 @@ func normalizeSignalText(message string) string {
 			b.WriteByte('-')
 		case '\uff0f':
 			b.WriteByte('/')
-		case '\uff1a':
+		case '\uff1a', '\u2192', '\u2794', '\u279c', '\u27a1', '\u21d2', '\u27f6':
 			b.WriteByte(':')
 		case '\uff0c':
 			b.WriteByte(',')
@@ -393,7 +419,9 @@ var parserNum = `([0-9]+(?:\.[0-9]+)?)`
 var parserStandaloneNum = regexp.MustCompile(`(?:^|[^A-Za-z0-9.])([0-9]+(?:\.[0-9]+)?)(?:$|[^A-Za-z0-9.])`)
 var parserClockTime = regexp.MustCompile(`\b\d{1,2}:\d{2}\b`)
 var parserRange = regexp.MustCompile(`(?i)` + parserNum + `[ \t]*(?:/|-|~|\bto\b|\bsampai\b|\bs/d\b)[ \t]*` + parserNum)
-var parserLevelMarker = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9])(?:(?:[0-9]{1,2}[ \t]*[.)]?[ \t]*)?(?:TP|T\.P\.?|TAKE[ \t_-]*PROFIT|TARGET)(?:[ \t]*[0-9]{1,2})?|SL|S\.L\.?|STOP[ \t_-]*LOSS)(?:[^A-Za-z0-9]|$)`)
+var parserLevelMarker = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9])(?:(?:[0-9]{1,2}[ \t]*[.)]?[ \t]*)?(?:TPs?|T\.P\.?|TAKE[ \t_-]*PROFITS?|TARGETS?)(?:[ \t]*[0-9]{1,2})?|SL|S\.L\.?|STOP[ \t_-]*LOSS)(?:[^A-Za-z0-9]|$)`)
+var parserTargetHeaderLine = regexp.MustCompile(`(?i)^[^A-Za-z0-9]*(?:TARGETS?|TAKE[ \t_-]*PROFITS?|TPs?)[ \t]*:?[ \t]*$`)
+var parserBulletedPriceLine = regexp.MustCompile(`^[^A-Za-z0-9.\n]*([0-9]+(?:\.[0-9]+)?)[ \t]*(?:pips?)?[ \t]*$`)
 var parserTP = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9])(?:TP|T\.P\.?|TAKE[ \t_-]*PROFIT|TARGET)(?:[ \t:=#._\-/\(\[]*(?:[1-9]|1[0-9])(?:\.[ \t:=@\-\)\]/\>]+|[ \t:=@_\-\)\]/\>]+)|[ \t:=@._\-\)\]/\>]+)` + parserNum)
 var parserSL = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9])(?:SL|S\.L\.?|STOP[ \t_-]*LOSS)[ \t]*[:=@._\-\)\/>]*[ \t]*` + parserNum)
 var parserMarketNow = regexp.MustCompile(`(?i)(?:\b(?:BUY|SELL|LONG|SHORT|BELI|JUAL)\s+NOW(?:\s*\d{1,2}:\d{2})?\b|\bNOW\s+(?:BUY|SELL|LONG|SHORT|BELI|JUAL)\b|\bMARKET\s+(?:EXECUTION|ORDER)\b|(?:الآن))`)
@@ -408,6 +436,56 @@ func floatPtr(n float64) *float64 { return &n }
 func strPtr(s string) *string     { return &s }
 func notSignal(reason string) signalClassification {
 	return signalClassification{IsSignal: false, Type: "NOT_SIGNAL", Confidence: .98, Reason: reason}
+}
+
+func extractBulletedTargets(normalized string) []float64 {
+	lines := strings.Split(normalized, "\n")
+	out := []float64{}
+	inTargets := false
+	for _, rawLine := range lines {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			if inTargets && len(out) > 0 {
+				inTargets = false
+			}
+			continue
+		}
+		if parserTargetHeaderLine.MatchString(line) {
+			inTargets = true
+			continue
+		}
+		if !inTargets {
+			continue
+		}
+		if parserSL.MatchString(line) || parserLevelMarker.MatchString(line) {
+			inTargets = false
+			continue
+		}
+		if m := parserBulletedPriceLine.FindStringSubmatch(line); len(m) == 2 {
+			if n, err := strconv.ParseFloat(m[1], 64); err == nil && n > 0 {
+				out = append(out, n)
+			}
+			continue
+		}
+		inTargets = false
+	}
+	return out
+}
+
+func normalizeGeminiSignalType(isSignal bool, rawType string) string {
+	t := strings.ToUpper(strings.TrimSpace(rawType))
+	if !isSignal {
+		if t == "" {
+			return "NOT_SIGNAL"
+		}
+		return t
+	}
+	switch t {
+	case "", "NEW", "SIGNAL", "NEW_ORDER", "ENTRY", "TRADE":
+		return "NEW_SIGNAL"
+	default:
+		return t
+	}
 }
 
 func extractParserSymbol(t string) *string {
@@ -471,10 +549,23 @@ func fallbackClassification(message string) signalClassification {
 		header = parserClockTime.ReplaceAllString(header, " ")
 		header = parserSymbol.ReplaceAllString(header, " ")
 		matches := parserStandaloneNum.FindAllStringSubmatch(header, -1)
-		if len(matches) > 0 {
-			n, err := strconv.ParseFloat(matches[len(matches)-1][1], 64)
-			if err == nil && n > 0 {
-				entry = &n
+		nums := make([]float64, 0, len(matches))
+		for _, m := range matches {
+			if n, err := strconv.ParseFloat(m[1], 64); err == nil && n > 0 {
+				nums = append(nums, n)
+			}
+		}
+		if len(nums) > 0 {
+			first := nums[0]
+			if len(nums) >= 2 && nums[1] != first && math.Abs(nums[1]-first)/first <= 0.02 {
+				lo, hi := first, nums[1]
+				if lo > hi {
+					lo, hi = hi, lo
+				}
+				low, high = floatPtr(lo), floatPtr(hi)
+				order = "AUTO"
+			} else {
+				entry = floatPtr(first)
 			}
 		}
 	}
@@ -483,6 +574,12 @@ func fallbackClassification(message string) signalClassification {
 	for _, m := range parserTP.FindAllStringSubmatch(t, -1) {
 		n, e := strconv.ParseFloat(m[1], 64)
 		if e == nil && n > 0 && !seenTP[n] {
+			seenTP[n] = true
+			tp = append(tp, n)
+		}
+	}
+	for _, n := range extractBulletedTargets(t) {
+		if n > 0 && !seenTP[n] {
 			seenTP[n] = true
 			tp = append(tp, n)
 		}
@@ -617,7 +714,7 @@ func unmarshalGeminiClassification(raw string) (signalClassification, error) {
 	}
 	c := signalClassification{
 		IsSignal:   wire.IsSignal,
-		Type:       strings.ToUpper(strings.TrimSpace(wire.Type)),
+		Type:       normalizeGeminiSignalType(wire.IsSignal, wire.Type),
 		Entry:      parseFlexibleFloat(wire.Entry),
 		EntryLow:   parseFlexibleFloat(wire.EntryLow),
 		EntryHigh:  parseFlexibleFloat(wire.EntryHigh),
@@ -760,6 +857,12 @@ func validateParserClassification(c signalClassification, s parserSettings) (str
 	}
 	if (*c.OrderType == "LIMIT" || *c.OrderType == "STOP") && c.Entry == nil {
 		return "REJECTED", nil, nil, "Pending order wajib memiliki harga entry"
+	}
+	// In FIXED_PIPS mode, raw signal TP and SL are ignored and replaced by the
+	// configured fixed pip distances, so drop them before directional checks.
+	if strings.EqualFold(strings.TrimSpace(s.rrMode), "FIXED_PIPS") {
+		c.TP = []float64{}
+		c.SL = nil
 	}
 	prices := append([]float64{}, c.TP...)
 	for _, p := range []*float64{c.Entry, c.EntryLow, c.EntryHigh, c.SL} {
