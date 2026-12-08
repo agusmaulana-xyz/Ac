@@ -111,11 +111,26 @@ func writeBridgeResponse(path string, id uint64, status int, body []byte) error 
 		return err
 	}
 	// The EA permits exactly one in-flight request per account and removes its
-	// previous response before publishing a new request.
-	_ = os.Remove(path)
-	if err := os.Rename(temp, path); err != nil {
+	// previous response before publishing a new request. On Windows, brief
+	// handle locks from MT5 or antivirus can cause a transient Access Denied on
+	// rename, so retry a few times before giving up.
+	if err := renameWithRetry(temp, path); err != nil {
 		_ = os.Remove(temp)
 		return err
 	}
 	return nil
+}
+
+func renameWithRetry(src, dst string) error {
+	var lastErr error
+	for attempt := 0; attempt < 6; attempt++ {
+		_ = os.Remove(dst)
+		if err := os.Rename(src, dst); err == nil {
+			return nil
+		} else {
+			lastErr = err
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	return lastErr
 }
