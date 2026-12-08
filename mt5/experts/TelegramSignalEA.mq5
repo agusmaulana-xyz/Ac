@@ -26,6 +26,7 @@ input int MaxSlippage = 20;
 input int MaxSpreadPoints = 80;
 input bool AllowBuy = true;
 input bool AllowSell = true;
+input bool ForceMarketExecution = true; // Execute every signal immediately as MARKET instead of pending LIMIT/STOP orders
 input bool EnforceMinRR1to1 = false; // If true, reject signals whose SL distance exceeds TP distance
 input bool UseDefaultSLTP = true;
 input int DefaultSLPoints = 500;
@@ -680,6 +681,42 @@ bool CheckMargin(const ENUM_ORDER_TYPE order_type, const string symbol, const do
    return margin <= AccountInfoDouble(ACCOUNT_MARGIN_FREE);
   }
 
+void SanitizeOrderStops(const string symbol, const string action, const double reference, double &sl, double &tp)
+  {
+   if(reference <= 0.0)
+      return;
+   double point = SymbolInfoDouble(symbol, SYMBOL_POINT);
+   if(point <= 0.0)
+      point = 0.00001;
+   double min_dist = (double)SymbolInfoInteger(symbol, SYMBOL_TRADE_STOPS_LEVEL) * point + 10.0 * point;
+   if(action == "BUY")
+     {
+      if(sl > 0.0 && (sl >= reference || reference - sl < min_dist))
+        {
+         double fallback_sl = UseDefaultSLTP && DefaultSLPoints > 0 ? MathMax((double)DefaultSLPoints * point, min_dist) : min_dist;
+         sl = NormalizePrice(symbol, reference - fallback_sl);
+        }
+      if(tp > 0.0 && (tp <= reference || tp - reference < min_dist))
+        {
+         double fallback_tp = UseDefaultSLTP && DefaultTPPoints > 0 ? MathMax((double)DefaultTPPoints * point, min_dist) : min_dist;
+         tp = NormalizePrice(symbol, reference + fallback_tp);
+        }
+     }
+   else
+     {
+      if(sl > 0.0 && (sl <= reference || sl - reference < min_dist))
+        {
+         double fallback_sl = UseDefaultSLTP && DefaultSLPoints > 0 ? MathMax((double)DefaultSLPoints * point, min_dist) : min_dist;
+         sl = NormalizePrice(symbol, reference + fallback_sl);
+        }
+      if(tp > 0.0 && (tp >= reference || reference - tp < min_dist))
+        {
+         double fallback_tp = UseDefaultSLTP && DefaultTPPoints > 0 ? MathMax((double)DefaultTPPoints * point, min_dist) : min_dist;
+         tp = NormalizePrice(symbol, reference - fallback_tp);
+        }
+     }
+  }
+
 bool CheckPriceLevels(const string symbol, const string action, const double reference, const double sl, const double tp)
   {
    if(reference <= 0.0)
@@ -885,7 +922,11 @@ bool ValidateSignalPlan(const string symbol, const string action, const string r
       double leg_entry = requested_entry;
       double tp = tp_count > 0 ? ArrayNumberAt(tp_array, i) : 0.0;
       string order_type = requested_type;
-      if(zone_order)
+      if(ForceMarketExecution)
+        {
+         order_type = "MARKET";
+        }
+      else if(zone_order)
         {
          if(tp_count == 0)
             leg_entry = i == 0 ? entry_low : entry_high;
@@ -930,6 +971,8 @@ bool ValidateSignalPlan(const string symbol, const string action, const string r
         }
       sl = NormalizePrice(symbol, sl);
       tp = NormalizePrice(symbol, tp);
+      if(ForceMarketExecution || rr_mode == "FIXED_PIPS")
+         SanitizeOrderStops(symbol, action, reference, sl, tp);
       if(!CheckPriceLevels(symbol, action, reference, sl, tp))
         {
          reason = "SL/TP invalid or inside broker stops level";
@@ -968,8 +1011,9 @@ bool ProcessOrderLeg(const long signal_id, const string symbol, const string act
       return true;
      }
 
-   string order_type = zone_order ? ZoneOrderType(action, NormalizePrice(symbol, requested_entry), bid, ask,
-                                                   SymbolInfoDouble(symbol, SYMBOL_TRADE_TICK_SIZE)) : requested_type;
+   string order_type = ForceMarketExecution ? "MARKET" :
+                       (zone_order ? ZoneOrderType(action, NormalizePrice(symbol, requested_entry), bid, ask,
+                                                   SymbolInfoDouble(symbol, SYMBOL_TRADE_TICK_SIZE)) : requested_type);
    if(order_type != "MARKET" && order_type != "LIMIT" && order_type != "STOP")
      {
       ReportLegOutcome(signal_id, symbol, action, leg, "REJECTED", 0.0, "Order type tidak valid");
@@ -988,7 +1032,7 @@ bool ProcessOrderLeg(const long signal_id, const string symbol, const string act
       ReportLegOutcome(signal_id, symbol, action, leg, "REJECTED", 0.0, "Missing or invalid pending entry price");
       return false;
      }
-   if(market && requested_entry > 0.0 && current_price > 0.0 &&
+   if(!ForceMarketExecution && market && MaxMarketDeviationPct > 0.0 && requested_entry > 0.0 && current_price > 0.0 &&
       MathAbs(requested_entry - current_price) / current_price * 100.0 > MaxMarketDeviationPct)
      {
       ReportLegOutcome(signal_id, symbol, action, leg, "REJECTED", 0.0, "Market entry deviates too far from current price");
@@ -1016,6 +1060,8 @@ bool ProcessOrderLeg(const long signal_id, const string symbol, const string act
      }
    sl = NormalizePrice(symbol, sl);
    tp = NormalizePrice(symbol, tp);
+   if(ForceMarketExecution || rr_mode == "FIXED_PIPS")
+      SanitizeOrderStops(symbol, action, reference, sl, tp);
    if(!CheckPriceLevels(symbol, action, reference, sl, tp))
      {
       ReportLegOutcome(signal_id, symbol, action, leg, "REJECTED", 0.0, "SL/TP invalid or inside broker stops level");
