@@ -138,7 +138,8 @@ func (api telegramAPI) processTelegramMessage(parent context.Context, message te
 			classification = parsed
 		}
 	}
-	classification = applyRRModeToClassification(classification, settings)
+	livePrice, _ := api.parser.liveMarketPrice(classification, settings)
+	classification = applyRRModeToClassificationWithPrice(classification, settings, livePrice)
 	status, symbol, normalized, reason := validateParserClassification(classification, settings)
 	if status == "IGNORED" {
 		return nil

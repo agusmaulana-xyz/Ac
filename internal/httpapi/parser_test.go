@@ -371,7 +371,7 @@ func TestRRModeShapesParserOutput(t *testing.T) {
 		t.Fatalf("PARTIAL normalized=%v, want %q", norm, wantPartialNorm)
 	}
 
-	// 3. FIXED_PIPS -> clears raw TP/SL and displays fixed pips
+	// 3. FIXED_PIPS -> single MARKET entry picking nearest bound + fixed pips
 	fixedSettings := parserSettings{
 		threshold: 0.75,
 		mapping:   map[string]string{"GOLD": "XAUUSD", "XAUUSD": "XAUUSD"},
@@ -379,7 +379,7 @@ func TestRRModeShapesParserOutput(t *testing.T) {
 		rrTPPips:  100,
 		rrSLPips:  50,
 	}
-	cFixed := applyRRModeToClassification(base, fixedSettings)
+	cFixed := applyRRModeToClassificationWithPrice(base, fixedSettings, 3756)
 	status, _, norm, reason = validateParserClassification(cFixed, fixedSettings)
 	if status != "PENDING" {
 		t.Fatalf("FIXED_PIPS status=%s reason=%s", status, reason)
@@ -387,7 +387,13 @@ func TestRRModeShapesParserOutput(t *testing.T) {
 	if len(cFixed.TP) != 0 || cFixed.SL != nil {
 		t.Fatalf("FIXED_PIPS expected empty raw TP/SL, got tp=%v sl=%v", cFixed.TP, cFixed.SL)
 	}
-	wantFixedNorm := "BUY : ENTRY ZONE : 3750–3755 | TP : 100 pips | SL : 50 pips (FIXED)"
+	if cFixed.Entry == nil || *cFixed.Entry != 3755 || cFixed.EntryLow != nil || cFixed.EntryHigh != nil {
+		t.Fatalf("FIXED_PIPS expected single nearest entry 3755, got entry=%v zone=[%v,%v]", cFixed.Entry, cFixed.EntryLow, cFixed.EntryHigh)
+	}
+	if cFixed.OrderType == nil || *cFixed.OrderType != "MARKET" {
+		t.Fatalf("FIXED_PIPS expected MARKET order type, got %v", cFixed.OrderType)
+	}
+	wantFixedNorm := "BUY : 3755 | TP : 100 pips | SL : 50 pips (FIXED)"
 	if norm == nil || *norm != wantFixedNorm {
 		t.Fatalf("FIXED_PIPS normalized=%v, want %q", norm, wantFixedNorm)
 	}
@@ -456,19 +462,34 @@ func TestTradingViewTypoSLInFixedPipsAndGeminiTypeNormalization(t *testing.T) {
 	if symbol == nil || *symbol != "XAUUSD" {
 		t.Fatalf("symbol=%v, want XAUUSD", symbol)
 	}
-	wantNorm := "SELL : ENTRY ZONE : 3781–3784 | TP : 200 pips | SL : 100 pips (FIXED)"
+	wantNorm := "SELL : 3781 | TP : 200 pips | SL : 100 pips (FIXED)"
 	if norm == nil || *norm != wantNorm {
 		t.Fatalf("normalized=%v, want %q", norm, wantNorm)
 	}
 
-	// Gemini returning type="NEW" instead of "NEW_SIGNAL" must normalize cleanly.
-	geminiJSON := `{"is_signal":true,"type":"NEW","action":"SELL","order_type":"MARKET","symbol":"GOLD","entry":3781,"tp":[3778],"sl":3790,"confidence":1,"reason":"ok"}`
-	parsed, err := unmarshalGeminiClassification(geminiJSON)
-	if err != nil {
-		t.Fatalf("unmarshalGeminiClassification failed: %v", err)
+	// User exact example: XAUUSD BUY 3749/3746 with live price 3751 -> 3749; with live price 3745 -> 3746.
+	rawBuyZone := "XAUUSD BUY 3749/3746\nشراء الذهب\nTP1. 3753\nTP2. 3756\nTP3. 3760\nTP4. 3779\n\nSL.\u00a0\u00a0 3736\nاستخدام إدارة الأموال\n\nUse Money Management"
+	cNearHigh := applyRRModeToClassificationWithPrice(fallbackClassification(rawBuyZone), fixedSettings, 3751)
+	status, _, norm, reason = validateParserClassification(cNearHigh, fixedSettings)
+	if status != "PENDING" || norm == nil || *norm != "BUY : 3749 | TP : 200 pips | SL : 100 pips (FIXED)" {
+		t.Fatalf("near high failed: status=%s reason=%s norm=%v", status, reason, norm)
 	}
-	if parsed.Type != "NEW_SIGNAL" {
-		t.Fatalf("expected normalized Type=NEW_SIGNAL, got %q", parsed.Type)
+	cNearLow := applyRRModeToClassificationWithPrice(fallbackClassification(rawBuyZone), fixedSettings, 3745)
+	status, _, norm, reason = validateParserClassification(cNearLow, fixedSettings)
+	if status != "PENDING" || norm == nil || *norm != "BUY : 3746 | TP : 200 pips | SL : 100 pips (FIXED)" {
+		t.Fatalf("near low failed: status=%s reason=%s norm=%v", status, reason, norm)
+	}
+
+	// Gemini returning any non-UPDATE signal type (e.g. "NEW", "BUY", "SCALP") must normalize cleanly.
+	for _, rawType := range []string{"NEW", "BUY", "SCALP", ""} {
+		geminiJSON := `{"is_signal":true,"type":"` + rawType + `","action":"SELL","order_type":"MARKET","symbol":"GOLD","entry":3781,"tp":[3778],"sl":3790,"confidence":1,"reason":"ok"}`
+		parsed, err := unmarshalGeminiClassification(geminiJSON)
+		if err != nil {
+			t.Fatalf("unmarshalGeminiClassification(%q) failed: %v", rawType, err)
+		}
+		if parsed.Type != "NEW_SIGNAL" {
+			t.Fatalf("expected normalized Type=NEW_SIGNAL for %q, got %q", rawType, parsed.Type)
+		}
 	}
 }
 
