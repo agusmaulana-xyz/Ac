@@ -1487,6 +1487,7 @@ export function AccountPanel() {
     );
   };
 
+  const [accountTab, setAccountTab] = useState<"accounts" | "performance" | "billing">("accounts");
   const performanceGroups = performance?.performance_groups ?? [];
   const hasEaAccount = accounts.some(
     (account) => account.execution_mode !== "MANAGED"
@@ -1500,7 +1501,7 @@ export function AccountPanel() {
           <span className="eyebrow">PORTAL KLIEN / COPY TRADING</span>
           <h1>Sewa Server MT5</h1>
           <p className="page-description">
-            Daftarkan akun follower dan atur layanan salin posisi dari portal ini.
+            Kelola akun MT5, pantau saldo &amp; performa, serta atur masa sewa dari satu tempat.
           </p>
         </div>
         <p className="heading-aside">
@@ -1508,7 +1509,37 @@ export function AccountPanel() {
         </p>
       </div>
 
-      <section>
+      <nav className="ws-tabs" role="tablist" aria-label="Menu portal akun">
+        <button
+          type="button"
+          role="tab"
+          className={`ws-tab${accountTab === "accounts" ? " is-active" : ""}`}
+          aria-selected={accountTab === "accounts"}
+          onClick={() => setAccountTab("accounts")}
+        >
+          Akun MT5 <span className="ws-tab__badge">{accounts.length}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          className={`ws-tab${accountTab === "performance" ? " is-active" : ""}`}
+          aria-selected={accountTab === "performance"}
+          onClick={() => setAccountTab("performance")}
+        >
+          Performa &amp; Saldo
+        </button>
+        <button
+          type="button"
+          role="tab"
+          className={`ws-tab${accountTab === "billing" ? " is-active" : ""}`}
+          aria-selected={accountTab === "billing"}
+          onClick={() => setAccountTab("billing")}
+        >
+          Sewa &amp; Redeem
+        </button>
+      </nav>
+
+      <section hidden={accountTab !== "billing"}>
         <h2>Mulai sewa server</h2>
         {hasExistingPackage && !showAccountForm ? (
           <>
@@ -1842,7 +1873,7 @@ export function AccountPanel() {
         )}
       </section>
 
-      <section>
+      <section hidden={accountTab !== "performance"}>
         <h2>Saldo dan performa akun</h2>
         <div id="client-balance-groups" className="account-perf-list">
           {accounts.length === 0 ? (
@@ -1902,13 +1933,41 @@ export function AccountPanel() {
         <p className="muted" aria-live="polite">{realtimeStatus}</p>
       </section>
 
-      <ClientRedeemPanel onRedeemed={() => void loadAccounts()} />
+      <div hidden={accountTab !== "billing"}>
+        <ClientRedeemPanel onRedeemed={() => void loadAccounts()} />
+      </div>
 
-      <section>
-        <h2>Akun Copy Trading Anda</h2>
+      <section hidden={accountTab !== "accounts"}>
+        <div className="list-toolbar">
+          <h2 style={{ margin: 0 }}>Akun MT5 Anda</h2>
+          <div className="list-toolbar__controls">
+            <a className="account-action-button account-action-button--secondary" href="/transactions">Riwayat transaksi</a>
+            <button
+              className="account-action-button"
+              type="button"
+              onClick={() => {
+                setShowAccountForm(true);
+                setAccountTab("billing");
+              }}
+            >
+              + Hubungkan akun
+            </button>
+          </div>
+        </div>
         <div id="accounts" className="grid">
           {accounts.length === 0 ? (
-            <p className="empty-state">Belum ada akun MT5.</p>
+            <div className="empty-state">
+              <p>Belum ada akun MT5 terhubung.</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAccountForm(true);
+                  setAccountTab("billing");
+                }}
+              >
+                Hubungkan akun pertama
+              </button>
+            </div>
           ) : (
             accounts.map((account) => {
               const plan = plans[account.plan] || ZERO_PLAN;
@@ -1943,7 +2002,7 @@ export function AccountPanel() {
         </div>
       </section>
 
-      <section id="ea-install-section" hidden={!hasEaAccount}>
+      <section id="ea-install-section" hidden={!hasEaAccount || accountTab !== "accounts"}>
         <h2>Pasang EA Copy Trading</h2>
         <p className="section-help">Hanya untuk akun yang menjalankan EA sendiri.</p>
         <div className="toolbar">

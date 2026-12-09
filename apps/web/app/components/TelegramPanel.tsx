@@ -31,6 +31,8 @@ export function TelegramPanel() {
   const [passwordStep, setPasswordStep] = useState(false);
   const [groups, setGroups] = useState<TelegramGroup[]>([]);
   const [groupsLoaded, setGroupsLoaded] = useState(false);
+  const [groupQuery, setGroupQuery] = useState("");
+  const [groupFilter, setGroupFilter] = useState<"all" | "enabled">("all");
   const [saving, setSaving] = useState(false);
 
   async function loadGroups() {
@@ -255,6 +257,36 @@ export function TelegramPanel() {
         <p className="section-help">
           Centang sumber sinyal yang dipercaya. Alias hanya mengubah nama tampilan, bukan ID grup Telegram.
         </p>
+        {groupsLoaded && groups.length > 0 ? (
+          <div className="list-toolbar">
+            <input
+              type="search"
+              className="list-toolbar__search"
+              placeholder="Cari nama grup atau alias…"
+              value={groupQuery}
+              onChange={(event) => setGroupQuery(event.target.value)}
+              aria-label="Cari grup Telegram"
+            />
+            <div className="list-toolbar__controls">
+              <div className="filter-pill-row" role="group" aria-label="Filter grup">
+                <button
+                  type="button"
+                  className={`filter-pill${groupFilter === "all" ? " is-active" : ""}`}
+                  onClick={() => setGroupFilter("all")}
+                >
+                  Semua ({groups.length})
+                </button>
+                <button
+                  type="button"
+                  className={`filter-pill${groupFilter === "enabled" ? " is-active" : ""}`}
+                  onClick={() => setGroupFilter("enabled")}
+                >
+                  Aktif ({groups.filter((g) => g.enabled).length})
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
         <div id="groups" className="telegram-groups">
           {groupsLoaded ? (
             groups.length ? (
@@ -263,7 +295,17 @@ export function TelegramPanel() {
                   <tr><th scope="col">Pilih</th><th scope="col">Grup atau channel</th><th scope="col">Alias</th></tr>
                 </thead>
                 <tbody>
-                  {groups.map((group) => (
+                  {groups
+                    .filter((group) => {
+                      if (groupFilter === "enabled" && !group.enabled) return false;
+                      const q = groupQuery.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        group.name.toLowerCase().includes(q) ||
+                        (group.alias || "").toLowerCase().includes(q)
+                      );
+                    })
+                    .map((group) => (
                     <tr key={String(group.chat_id)}>
                       <td>
                         <input
@@ -296,9 +338,14 @@ export function TelegramPanel() {
             "Login untuk memuat daftar grup."
           )}
         </div>
-        <button id="save-groups" type="button" disabled={saving} aria-busy={saving} onClick={() => void saveGroups()}>
-          {saving ? "Menyimpan…" : "Simpan whitelist"}
-        </button>
+        <div className="tg-sticky-save">
+          <span>
+            {groups.filter((g) => g.enabled).length} dari {groups.length} grup aktif
+          </span>
+          <button id="save-groups" type="button" disabled={saving} aria-busy={saving} onClick={() => void saveGroups()}>
+            {saving ? "Menyimpan…" : "Simpan whitelist"}
+          </button>
+        </div>
       </section>
     </main>
   );

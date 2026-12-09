@@ -148,6 +148,9 @@ export function DashboardPanel() {
   const [live, setLive] = useState<Mt5Live | null>(null);
   const [masterDailyProfit, setMasterDailyProfit] = useState<MasterDailyProfit[]>([]);
   const [mt5Error, setMt5Error] = useState("");
+  const [dashTab, setDashTab] = useState<"monitor" | "analytics" | "catalog" | "settings">("monitor");
+  const [groupSearch, setGroupSearch] = useState("");
+  const [groupSort, setGroupSort] = useState<"signals" | "profit_desc" | "winrate_desc" | "profit_asc">("signals");
   const [signals, setSignals] = useState<Signal[]>([]);
   const [groups, setGroups] = useState<GroupStat[]>([]);
   const [logs, setLogs] = useState<LogEntry[]>([]);
@@ -425,7 +428,7 @@ export function DashboardPanel() {
     const canvas = groupCanvasRef.current;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const ChartLib = (window as any).Chart;
-    if (!canvas || !ChartLib || !hasGroupOutcomes) return;
+    if (!canvas || !ChartLib || !hasGroupOutcomes || dashTab !== "analytics") return;
     const labels = groups.map((g) => g.group_name);
     const data = {
       labels,
@@ -488,7 +491,7 @@ export function DashboardPanel() {
       groupChartRef.current?.destroy();
       groupChartRef.current = null;
     };
-  }, [groups, chartReady, hasGroupOutcomes]);
+  }, [groups, chartReady, hasGroupOutcomes, dashTab]);
 
   useEffect(() => {
     if (!chartReady) return;
@@ -499,7 +502,7 @@ export function DashboardPanel() {
     const canvas = profitCanvasRef.current;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const ChartLib = (window as any).Chart;
-    if (!canvas || !ChartLib || !hasClosedProfitTrades) return;
+    if (!canvas || !ChartLib || !hasClosedProfitTrades || dashTab !== "analytics") return;
     const closed = profitTrades
       .filter((t) => t.closed_at)
       .sort((a, b) => new Date(a.closed_at as string).getTime() - new Date(b.closed_at as string).getTime());
@@ -543,7 +546,7 @@ export function DashboardPanel() {
       profitChartRef.current?.destroy();
       profitChartRef.current = null;
     };
-  }, [profitTrades, chartReady, hasClosedProfitTrades]);
+  }, [profitTrades, chartReady, hasClosedProfitTrades, dashTab]);
 
   async function setRegistrationOpen(isOpen: boolean) {
     setRegistrationBusy(true);
@@ -758,7 +761,46 @@ export function DashboardPanel() {
           </div>
         </div>
 
-        <section id="registration-controls" className="reg-card" aria-labelledby="registration-controls-heading">
+        <nav className="ws-tabs" role="tablist" aria-label="Menu operasional admin">
+          <button
+            type="button"
+            role="tab"
+            className={`ws-tab${dashTab === "monitor" ? " is-active" : ""}`}
+            aria-selected={dashTab === "monitor"}
+            onClick={() => setDashTab("monitor")}
+          >
+            Live Monitor
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className={`ws-tab${dashTab === "analytics" ? " is-active" : ""}`}
+            aria-selected={dashTab === "analytics"}
+            onClick={() => setDashTab("analytics")}
+          >
+            Analitik &amp; Trade <span className="ws-tab__badge">{groups.length}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className={`ws-tab${dashTab === "catalog" ? " is-active" : ""}`}
+            aria-selected={dashTab === "catalog"}
+            onClick={() => setDashTab("catalog")}
+          >
+            Katalog &amp; Redeem
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className={`ws-tab${dashTab === "settings" ? " is-active" : ""}`}
+            aria-selected={dashTab === "settings"}
+            onClick={() => setDashTab("settings")}
+          >
+            Pengaturan
+          </button>
+        </nav>
+
+        <section id="registration-controls" className="reg-card" aria-labelledby="registration-controls-heading" hidden={dashTab !== "catalog"}>
           <div className="reg-info">
             <span className="eyebrow">Public site</span>
             <h2 id="registration-controls-heading">Pendaftaran client</h2>
@@ -803,7 +845,7 @@ export function DashboardPanel() {
           </div>
         </section>
 
-        <section className="summary-card" aria-label="Ringkasan operasional">
+        <section className="summary-card" aria-label="Ringkasan operasional" hidden={dashTab !== "monitor"}>
           <div className="sc-overview">
             <div className="sc-block sc-summary-status">
               <span id="ea-status" title={eaTitle} className={`sc-chip sc-dot ${toneClass(eaOnline === undefined ? "pos" : eaOnline ? "pos" : "neg")}`}>
@@ -898,7 +940,7 @@ export function DashboardPanel() {
             : ""}
         </p>
 
-        <section id="mt5-live-section" aria-live="polite">
+        <section id="mt5-live-section" aria-live="polite" hidden={dashTab !== "monitor"}>
           <div className="page-heading">
             <div>
               <h2>Data MT5 live</h2>
@@ -1049,7 +1091,7 @@ export function DashboardPanel() {
           </div>
         </section>
 
-        <section>
+        <section hidden={dashTab !== "monitor"}>
           <h2>Signal terbaru</h2>
           <p className="section-help">
             Lima pesan terbaru beserta hasil parsing, confidence, status pemrosesan, dan ticket order.
@@ -1108,15 +1150,36 @@ export function DashboardPanel() {
           </div>
         </section>
 
-        <div className="grid">
+        <div className="grid" hidden={dashTab !== "analytics"}>
           <section>
             <h2>Win dan loss per grup</h2>
-            <p className="section-help">Bandingkan akurasi dan profit dari setiap grup sumber.</p>
+            <p className="section-help">Bandingkan akurasi dan profit dari setiap grup sumber ({groups.length} grup).</p>
             {hasGroupOutcomes ? (
               <canvas id="group-chart" height={180} ref={groupCanvasRef}></canvas>
             ) : (
               <p className="dashboard-chart-empty">Grafik win/loss akan terisi setelah ada trade yang ditutup.</p>
             )}
+            <div className="list-toolbar">
+              <input
+                type="search"
+                className="list-toolbar__search"
+                placeholder="Cari nama grup…"
+                value={groupSearch}
+                onChange={(event) => setGroupSearch(event.target.value)}
+                aria-label="Cari grup performa"
+              />
+              <select
+                className="list-toolbar__select"
+                value={groupSort}
+                onChange={(event) => setGroupSort(event.target.value as "signals" | "profit_desc" | "winrate_desc" | "profit_asc")}
+                aria-label="Urutkan performa grup"
+              >
+                <option value="signals">Urutkan: Signal Terbanyak</option>
+                <option value="profit_desc">Urutkan: Profit Tertinggi</option>
+                <option value="winrate_desc">Urutkan: Winrate Tertinggi</option>
+                <option value="profit_asc">Urutkan: Loss Terbesar</option>
+              </select>
+            </div>
             <div className="table-wrap">
               <table>
                 <thead>
@@ -1130,14 +1193,27 @@ export function DashboardPanel() {
                   </tr>
                 </thead>
                 <tbody id="groups-table">
-                  {groups.map((group, idx) => (
+                  {[...groups]
+                    .filter((g) => {
+                      const q = groupSearch.trim().toLowerCase();
+                      return !q || g.group_name.toLowerCase().includes(q);
+                    })
+                    .sort((a, b) => {
+                      if (groupSort === "profit_desc") return b.profit - a.profit;
+                      if (groupSort === "profit_asc") return a.profit - b.profit;
+                      if (groupSort === "winrate_desc") return b.winrate - a.winrate || b.profit - a.profit;
+                      return b.signals_total - a.signals_total;
+                    })
+                    .map((group, idx) => (
                     <tr key={`${group.group_id ?? group.group_name}-${idx}`}>
                       <td>{group.group_name}</td>
                       <td className="num">{formatInteger(group.signals_total)}</td>
                       <td className="num">{group.wins + group.losses > 0 ? formatInteger(group.wins) : EMPTY}</td>
                       <td className="num">{group.wins + group.losses > 0 ? formatInteger(group.losses) : EMPTY}</td>
                       <td className="num">{group.wins + group.losses > 0 ? formatPercent(group.winrate) : EMPTY}</td>
-                      <td className="num">{(group.trades_closed ?? 0) > 0 ? formatNumber(group.profit, 2, 2) : EMPTY}</td>
+                      <td className={`num ${(group.trades_closed ?? 0) > 0 ? (group.profit >= 0 ? "tone-pos" : "tone-neg") : ""}`}>
+                        {(group.trades_closed ?? 0) > 0 ? formatNumber(group.profit, 2, 2) : EMPTY}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -1155,7 +1231,7 @@ export function DashboardPanel() {
           </section>
         </div>
 
-        <section>
+        <section hidden={dashTab !== "monitor"}>
           <h2>Log sistem</h2>
           <p className="section-help">Lima log terbaru. Gunakan filter untuk mempersempit level atau kata kunci.</p>
           <div className="toolbar">
@@ -1205,7 +1281,7 @@ export function DashboardPanel() {
           </div>
         </section>
 
-        <section>
+        <section hidden={dashTab !== "analytics"}>
           <h2>Riwayat trade</h2>
           <p className="section-help">
             Filter transaksi yang telah dilaporkan EA; tabel menampilkan 10 per halaman (satu query per halaman).
@@ -1327,11 +1403,12 @@ export function DashboardPanel() {
           </div>
         </section>
 
-        <AdminEaCatalogPanel />
+        <div hidden={dashTab !== "catalog"}>
+          <AdminEaCatalogPanel />
+          <AdminRedeemCodesPanel />
+        </div>
 
-        <AdminRedeemCodesPanel />
-
-        <section id="settings">
+        <section id="settings" hidden={dashTab !== "settings"}>
           <span className="eyebrow">Risk &amp; configuration</span>
           <h2>Settings</h2>
           <p className="section-help">
