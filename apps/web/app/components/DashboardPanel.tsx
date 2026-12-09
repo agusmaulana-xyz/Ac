@@ -52,6 +52,7 @@ type Signal = {
   profit?: number | null;
 };
 type GroupStat = {
+  group_id?: string;
   group_name: string;
   signals_total: number;
   trades_closed?: number;
@@ -216,7 +217,7 @@ export function DashboardPanel() {
 
   async function loadGroups() {
     const rows = await apiRequest<GroupStat[]>("dashboard/groups/stats");
-    setGroups([...rows].sort((a, b) => b.signals_total - a.signals_total).slice(0, 8));
+    setGroups([...rows].sort((a, b) => b.signals_total - a.signals_total));
   }
 
   async function loadLogs() {
@@ -1129,8 +1130,8 @@ export function DashboardPanel() {
                   </tr>
                 </thead>
                 <tbody id="groups-table">
-                  {groups.map((group) => (
-                    <tr key={group.group_name}>
+                  {groups.map((group, idx) => (
+                    <tr key={`${group.group_id ?? group.group_name}-${idx}`}>
                       <td>{group.group_name}</td>
                       <td className="num">{formatInteger(group.signals_total)}</td>
                       <td className="num">{group.wins + group.losses > 0 ? formatInteger(group.wins) : EMPTY}</td>
