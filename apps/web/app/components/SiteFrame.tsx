@@ -202,13 +202,11 @@ export function SiteFrame({ children }: { children: React.ReactNode }) {
 
   const renderNav = () => {
     if (isAdmin) {
-      const settingsActive = pathname === "/dashboard" && hash === "#settings";
-      const catalogActive = pathname === "/dashboard" && hash === "#ea-catalog-admin";
       return (
         <>
           <NavLink
             href="/dashboard"
-            active={pathname === "/dashboard" && !settingsActive && !catalogActive}
+            active={pathname === "/dashboard"}
             title="Workspace"
             desc="Overview & activity"
           />
@@ -217,18 +215,6 @@ export function SiteFrame({ children }: { children: React.ReactNode }) {
             active={pathname === "/admin/copy-accounts"}
             title="Akun copy trading"
             desc="Saldo & riwayat akun"
-          />
-          <NavLink
-            href="/dashboard#ea-catalog-admin"
-            active={catalogActive || pathname === "/ea-catalog"}
-            title="Catalog EA"
-            desc="Kelola katalog EA"
-          />
-          <NavLink
-            href="/dashboard#redeem-codes-admin"
-            active={pathname === "/dashboard" && hash === "#redeem-codes-admin"}
-            title="Kode Redeem"
-            desc="Akun server gratis"
           />
           <NavLink
             href="/leaderboard"
@@ -247,12 +233,6 @@ export function SiteFrame({ children }: { children: React.ReactNode }) {
             active={pathname === "/telegram-setup"}
             title="Telegram"
             desc="Connect & whitelist"
-          />
-          <NavLink
-            href="/dashboard#settings"
-            active={settingsActive}
-            title="Controls"
-            desc="Risk & configuration"
           />
           <button
             className="mobile-client-logout"

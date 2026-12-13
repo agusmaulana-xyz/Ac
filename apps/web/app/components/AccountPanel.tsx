@@ -1045,7 +1045,7 @@ function ManagedAccountCard({
             }
           />
         </label>
-        <label>
+        <label hidden={isCustomMode}>
           Simbol XAUUSD (opsional)
           <input
             name="follower_symbol"
@@ -1056,14 +1056,14 @@ function ManagedAccountCard({
             defaultValue={profile.follower_symbol && profile.follower_symbol.toUpperCase() !== "XAUUSD" ? profile.follower_symbol : ""}
           />
         </label>
-        <label>
+        <label hidden={isCustomMode}>
           Metode ukuran lot
           <select name="mode_lot" defaultValue={profile.mode_lot || "rasio"}>
             <option value="rasio">Rasio terhadap lot sumber</option>
             <option value="tetap">Lot tetap</option>
           </select>
         </label>
-        <label>
+        <label hidden={isCustomMode}>
           Pengali rasio
           <input
             name="ratio_lot"
@@ -1075,7 +1075,7 @@ function ManagedAccountCard({
             defaultValue={profile.ratio_lot ?? 1}
           />
         </label>
-        <label>
+        <label hidden={isCustomMode}>
           Lot tetap
           <input
             name="lot_tetap"
@@ -1087,7 +1087,7 @@ function ManagedAccountCard({
             defaultValue={profile.lot_tetap ?? 0.01}
           />
         </label>
-        <label>
+        <label hidden={isCustomMode}>
           Batas lot per order
           <input
             name="max_lot_per_order"
@@ -1099,7 +1099,7 @@ function ManagedAccountCard({
             defaultValue={profile.max_lot_per_order ?? 0.05}
           />
         </label>
-        <label>
+        <label hidden={isCustomMode}>
           Batas total lot terbuka
           <input
             name="max_lot_total"
@@ -1111,7 +1111,7 @@ function ManagedAccountCard({
             defaultValue={profile.max_lot_total ?? 0.1}
           />
         </label>
-        <label>
+        <label hidden={isCustomMode}>
           Maksimum posisi terbuka
           <input
             name="max_open_positions"
@@ -1125,9 +1125,9 @@ function ManagedAccountCard({
         </label>
         <div className="form-submit">
           <button type="submit">
-            {profile.configured
-              ? "Simpan pengaturan"
-              : "Simpan kredensial dan pengaturan"}
+            {isCustomMode
+              ? (profile.configured ? "Perbarui password broker" : "Simpan password & cek login")
+              : (profile.configured ? "Simpan pengaturan" : "Simpan kredensial dan pengaturan")}
           </button>
         </div>
       </form>
@@ -1239,7 +1239,6 @@ export function AccountPanel() {
   const [manualServer, setManualServer] = useState("");
   const [serverSearchBusy, setServerSearchBusy] = useState(false);
   const [serverSearchMessage, setServerSearchMessage] = useState("");
-  const [showAccountForm, setShowAccountForm] = useState(false);
   const [rootUrl, setRootUrl] = useState("");
   const [rentalDays, setRentalDays] = useState(10);
 
@@ -1525,7 +1524,6 @@ export function AccountPanel() {
       setServerOptions([]);
       setSelectedBrokerServer("");
       setManualServer("");
-      setShowAccountForm(false);
       await loadAccounts();
       setRedeemSuccess(
         resp.message ||
@@ -1541,7 +1539,6 @@ export function AccountPanel() {
   const hasEaAccount = accounts.some(
     (account) => account.execution_mode !== "MANAGED"
   );
-  const hasExistingPackage = accounts.length > 0;
 
   return (
     <main className="page-shell dashboard-page account-page" id="main-content" tabIndex={-1}>
@@ -1590,18 +1587,8 @@ export function AccountPanel() {
 
       <section hidden={accountTab !== "billing"}>
         <h2>Mulai sewa server</h2>
-        {hasExistingPackage && !showAccountForm ? (
-          <>
-            <p className="section-help">Sewa server Anda sudah terdaftar. Lihat transaksi atau pesan masa sewa untuk akun tambahan.</p>
-            <div className="account-primary-actions">
-              <a className="account-action-button account-action-button--secondary" href="/transactions">Riwayat transaksi dan nota</a>
-              <button className="account-action-button" type="button" onClick={() => setShowAccountForm(true)}>Hubungkan akun lain</button>
-            </div>
-          </>
-        ) : (
-        <>
         <p className="section-help">
-          Sewa server MT5 dibayar di muka. Setelah pembayaran terverifikasi, pilih EA dari server atau unggah EA Anda untuk dipasang otomatis.
+          Sewa server MT5 dibayar di muka atau tukar kode redeem gratis di bawah nomor akun. Setelah aktif, pilih EA server atau unggah EA Anda sendiri.
         </p>
         <form id="account-form" ref={connectFormRef} onSubmit={handleConnectSubmit}>
           <fieldset className="plan-picker plan-picker--compact">
@@ -1945,13 +1932,6 @@ export function AccountPanel() {
             </>
           )}
         </div>
-        {hasExistingPackage && showAccountForm && (
-          <div className="account-form-actions">
-            <button type="button" className="account-action-button account-action-button--secondary" onClick={() => setShowAccountForm(false)}>Tutup formulir</button>
-          </div>
-        )}
-        </>
-        )}
       </section>
 
       <section hidden={accountTab !== "performance"}>
@@ -2018,14 +1998,10 @@ export function AccountPanel() {
         <div className="list-toolbar">
           <h2 style={{ margin: 0 }}>Akun MT5 Anda</h2>
           <div className="list-toolbar__controls">
-            <a className="account-action-button account-action-button--secondary" href="/transactions">Riwayat transaksi</a>
             <button
               className="account-action-button"
               type="button"
-              onClick={() => {
-                setShowAccountForm(true);
-                setAccountTab("billing");
-              }}
+              onClick={() => setAccountTab("billing")}
             >
               + Hubungkan akun
             </button>
@@ -2037,10 +2013,7 @@ export function AccountPanel() {
               <p>Belum ada akun MT5 terhubung.</p>
               <button
                 type="button"
-                onClick={() => {
-                  setShowAccountForm(true);
-                  setAccountTab("billing");
-                }}
+                onClick={() => setAccountTab("billing")}
               >
                 Hubungkan akun pertama
               </button>

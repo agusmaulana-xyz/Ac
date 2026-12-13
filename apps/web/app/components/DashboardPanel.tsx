@@ -149,6 +149,17 @@ export function DashboardPanel() {
   const [masterDailyProfit, setMasterDailyProfit] = useState<MasterDailyProfit[]>([]);
   const [mt5Error, setMt5Error] = useState("");
   const [dashTab, setDashTab] = useState<"monitor" | "analytics" | "catalog" | "settings">("monitor");
+
+  useEffect(() => {
+    const syncHash = () => {
+      const h = window.location.hash;
+      if (h === "#settings") setDashTab("settings");
+      else if (h === "#ea-catalog-admin" || h === "#redeem-codes-admin") setDashTab("catalog");
+    };
+    syncHash();
+    window.addEventListener("hashchange", syncHash);
+    return () => window.removeEventListener("hashchange", syncHash);
+  }, []);
   const [groupSearch, setGroupSearch] = useState("");
   const [groupSort, setGroupSort] = useState<"signals" | "profit_desc" | "winrate_desc" | "profit_asc">("signals");
   const [signals, setSignals] = useState<Signal[]>([]);
