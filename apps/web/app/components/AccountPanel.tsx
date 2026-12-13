@@ -354,9 +354,7 @@ function ManagedAccountCard({
   const [selectedCatalogEAId, setSelectedCatalogEAId] = useState("");
   const [pairQuery, setPairQuery] = useState("");
   const [pairOptions, setPairOptions] = useState<string[]>([]);
-  const [pairTotal, setPairTotal] = useState(0);
   const [selectedPair, setSelectedPair] = useState(account.custom_ea_symbol || "");
-  const [pairSearchBusy, setPairSearchBusy] = useState(false);
   const [pairSaveBusy, setPairSaveBusy] = useState(false);
   const [pairMessage, setPairMessage] = useState("");
 
@@ -368,7 +366,6 @@ function ManagedAccountCard({
     if (account.managed_copy?.login_status !== "VALID" && (account.broker_symbols_count ?? 0) === 0) return;
     let cancelled = false;
     const timer = window.setTimeout(async () => {
-      setPairSearchBusy(true);
       try {
         const q = pairQuery.trim();
         const url = q
@@ -378,7 +375,6 @@ function ManagedAccountCard({
         if (cancelled) return;
         const list = Array.isArray(res.symbols) ? res.symbols : [];
         setPairOptions(list);
-        setPairTotal(typeof res.total === "number" ? res.total : list.length);
         if (res.selected_symbol) {
           setSelectedPair((prev) => prev || res.selected_symbol || "");
         } else if (!selectedPair && list.length > 0) {
@@ -386,8 +382,6 @@ function ManagedAccountCard({
         }
       } catch {
         if (!cancelled) setPairOptions([]);
-      } finally {
-        if (!cancelled) setPairSearchBusy(false);
       }
     }, pairQuery.trim() ? 220 : 0);
     return () => {
@@ -487,17 +481,6 @@ function ManagedAccountCard({
   const detail = `Dikelola server · ${account.login} · ${account.server} · ${plan.name}`;
   const isCustomMode = account.ea_mode === "CUSTOM";
   const accountRunning = isCustomMode ? !account.custom_ea_paused : Boolean(profile.active);
-  const stateText = `${
-    isCustomMode
-      ? account.custom_ea_paused
-        ? "Mode EA (dijeda)"
-        : "Mode EA aktif"
-      : profile.active
-        ? "Copy trading aktif"
-        : "Copy trading dijeda"
-  } · Worker terakhir terhubung: ${
-    profile.last_seen_at ? wib(profile.last_seen_at) : "belum terhubung"
-  }`;
 
   useEffect(() => {
     const query = identityServerQuery.trim();
@@ -548,13 +531,6 @@ function ManagedAccountCard({
   const loginMessage =
     (profile.login_status && loginMessages[profile.login_status]) ||
     loginMessages.UNCHECKED;
-  const loginClass = `account-login-check${
-    profile.login_status === "VALID"
-      ? " account-login-check--valid"
-      : profile.login_status === "ERROR"
-        ? " account-login-check--error"
-        : " account-login-check--pending"
-  }`;
 
   const handleIdentityUpdate = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -588,27 +564,6 @@ function ManagedAccountCard({
       setIdentityBusy(false);
     }
   };
-
-  const stateLabels: Record<string, string> = {
-    SETUP_REQUIRED: "Isi password broker dan batas copy.",
-    PAUSED: "Copy dijeda.",
-    STARTING: "Menunggu worker mengambil job…",
-    RUNNING: "Worker tersambung.",
-    OFFLINE: "Worker belum mengirim heartbeat.",
-    ERROR:
-      profile.status_message ||
-      "Worker melaporkan kendala.",
-    STOPPED: "Worker berhenti.",
-  };
-  const connectionModifier =
-    profile.status === "RUNNING"
-      ? "ready"
-      : profile.status === "PAUSED" || profile.status === "SETUP_REQUIRED"
-        ? "disabled"
-        : "offline";
-  const connectionText =
-    stateLabels[profile.status] || stateLabels.SETUP_REQUIRED;
-
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -840,97 +795,55 @@ function ManagedAccountCard({
     };
   })();
 
+  const needsBrokerLogin = profile.login_status !== "VALID";
+
   return (
     <article className="card">
-      <h3>{account.label}</h3>
-      <p>{detail}</p>
-      <p className="muted">{stateText}</p>
-      {account.rental_expires_at ? <p className="muted">Sewa aktif sampai {wib(account.rental_expires_at)}</p> : null}
-      <details className="account-identity-editor">
-        <summary>Ganti akun login MT5</summary>
-        <p className="field-help">{isCustomMode ? "Jeda EA sebelum mengganti akun." : "Jeda copy sebelum mengganti akun."}</p>
-        {editingIdentity ? (
-          <form className="form-grid" onSubmit={handleIdentityUpdate}>
-            <label>Nama akun<input name="account_label" maxLength={80} defaultValue={account.label} required /></label>
-            <div className="broker-server-field">
-              <label htmlFor={`identity-server-query-${account.id}`}>Cari broker atau server MT5</label>
-              <input
-                id={`identity-server-query-${account.id}`}
-                type="search"
-                value={identityServerQuery}
-                maxLength={96}
-                autoComplete="off"
-                placeholder="Contoh: HFM atau HFMarketsGlobal-Live11"
-                onChange={(event) => {
-                  setIdentityServerQuery(event.currentTarget.value);
-                  setIdentitySelectedServer("");
-                }}
-              />
-              {identityManualServer ? (
-                <>
-                  <label htmlFor={`identity-server-manual-${account.id}`}>Nama server persis dari broker</label>
-                  <input id={`identity-server-manual-${account.id}`} name="server" value={identityServerText} maxLength={128} required onChange={(event) => setIdentityServerText(event.currentTarget.value)} />
-                </>
-              ) : (
-                <>
-                  <label htmlFor={`identity-server-select-${account.id}`}>Server akun MT5</label>
-                  <select id={`identity-server-select-${account.id}`} name="server" value={identitySelectedServer} required onChange={(event) => setIdentitySelectedServer(event.currentTarget.value)}>
-                    <option value="">Pilih server dari daftar MT5</option>
-                    {identityServerOptions.map((option) => <option key={`${option.company}:${option.name}`} value={option.name}>{option.name} — {option.company}</option>)}
-                  </select>
-                </>
-              )}
-              <span className="field-help" role="status">{identityServerSearchBusy ? "Mencari direktori server MT5…" : identityServerSearchMessage || "Ketik minimal 3 karakter nama broker atau server."}</span>
-              <button type="button" className="secondary server-manual-toggle" onClick={() => { setIdentityManualServer((manual) => !manual); setIdentityServerText(account.server); setIdentitySelectedServer(""); }}>
-                {identityManualServer ? "Pilih dari Daftar Server" : "Input Manual"}
-              </button>
-            </div>
-            <label>Nomor login MT5<input name="account_login" inputMode="numeric" maxLength={32} pattern="[0-9]+" defaultValue={account.login} required /></label>
-            <div className="toolbar">
-              <button type="submit" disabled={identityBusy || accountRunning}>{identityBusy ? "Menyimpan…" : "Simpan akun"}</button>
-              <button type="button" className="secondary" onClick={() => setEditingIdentity(false)}>Batal</button>
-            </div>
-          </form>
-        ) : (
-          <button type="button" className="secondary" disabled={accountRunning} onClick={() => { setIdentityServerQuery(account.server); setIdentitySelectedServer(account.server); setIdentityServerText(account.server); setEditingIdentity(true); }}>
-            {accountRunning ? (isCustomMode ? "Jeda EA sebelum mengganti akun" : "Jeda copy sebelum mengganti akun") : "Ubah server atau nomor login"}
-          </button>
-        )}
-      </details>
-      <section className="account-ea-choice" aria-label="Pilihan Expert Advisor">
-        <div className="account-ea-head">
-          <h4>Expert Advisor</h4>
-          <span className={`account-ea-badge${account.ea_mode === "CUSTOM" ? " account-ea-badge--custom" : ""}`}>
-            {account.ea_mode === "CUSTOM" ? "EA sendiri" : "EA server"}
-          </span>
+      <div className="account-ea-head">
+        <div>
+          <h3 style={{ margin: 0 }}>{account.label}</h3>
+          <p className="muted" style={{ margin: "2px 0 0", fontSize: 12.5 }}>
+            {detail}{account.rental_expires_at ? ` · Aktif s/d ${wib(account.rental_expires_at)}` : ""}
+          </p>
         </div>
-        <div className={`account-ea-live account-ea-live--${eaIndicator.tone}`} role="status" aria-live="polite">
-          <span className="account-ea-live__dot" aria-hidden="true" />
-          <div className="account-ea-live__body">
-            <strong>{eaIndicator.label}</strong>
-            <span>{eaIndicator.detail}</span>
+        <span className={`account-ea-badge${isCustomMode ? " account-ea-badge--custom" : ""}`}>
+          {isCustomMode ? "EA Sendiri" : "Copy Trading"}
+        </span>
+      </div>
+
+      <div className={`account-ea-live account-ea-live--${eaIndicator.tone}`} role="status" aria-live="polite">
+        <span className="account-ea-live__dot" aria-hidden="true" />
+        <div className="account-ea-live__body">
+          <strong>{eaIndicator.label}</strong>
+          <span>{needsBrokerLogin ? loginMessage : eaIndicator.detail}</span>
+        </div>
+      </div>
+
+      {isCustomMode ? (
+        <section className="account-ea-choice" aria-label="Kontrol Expert Advisor">
+          <div className="account-ea-actions">
+            <button type="button" disabled={eaBusy} onClick={() => void handleCustomEAPaused(!account.custom_ea_paused)}>
+              {account.custom_ea_paused ? "Jalankan EA" : "Pause EA"}
+            </button>
+            <a className="account-ea-link" href={`/account/ea-params?account=${account.id}`}>Atur parameter</a>
+            <button type="button" className="secondary" disabled={eaBusy} onClick={() => void handleServerEA()}>
+              Beralih ke Copy Trading
+            </button>
           </div>
-        </div>
-        <p className="account-ea-note">
-          {account.ea_mode === "CUSTOM"
-            ? `${account.custom_ea_name || "EA terpasang"}${account.custom_ea_symbol ? ` · Pair: ${account.custom_ea_symbol}` : ""} · ${account.custom_ea_paused ? "dijeda, pilih pair & atur parameter lalu jalankan" : "berjalan"}`
-            : "Terminal sewa memakai EA bawaan server."}
-        </p>
-        {profile.login_status === "VALID" || account.ea_mode === "CUSTOM" ? (
           <div className="account-ea-catalog">
             <label htmlFor={`ea-pair-search-${account.id}`}>
-              Cari pair broker (real-time sesuai broker)
+              Cari pair broker
               <input
                 id={`ea-pair-search-${account.id}`}
                 type="search"
-                placeholder="Ketik pair, misal XAUUSD, EURUSD, GBPJPY, BTCUSD…"
+                placeholder="Ketik pair, misal XAUUSD, EURUSD, BTCUSD…"
                 value={pairQuery}
                 onChange={(event) => setPairQuery(event.currentTarget.value)}
                 disabled={pairSaveBusy}
               />
             </label>
             <label htmlFor={`ea-pair-select-${account.id}`}>
-              Pair untuk menjalankan EA
+              Pair aktif EA
               <select
                 id={`ea-pair-select-${account.id}`}
                 value={selectedPair}
@@ -950,16 +863,10 @@ function ManagedAccountCard({
                 ))}
               </select>
             </label>
-            <span className="field-help" role="status">
-              {pairSearchBusy
-                ? "Memuat daftar pair dari broker…"
-                : pairTotal > 0
-                  ? `Menampilkan ${pairOptions.length} dari ${pairTotal} pair yang tersedia di broker Anda.${account.custom_ea_symbol ? ` Pair tersimpan: ${account.custom_ea_symbol}.` : ""}`
-                  : "Daftar pair broker belum tersinkron. Simpan ulang kredensial login sekali agar terminal MT5 mengirim semua pair broker."}
-            </span>
             <div className="account-ea-actions">
               <button
                 type="button"
+                className="secondary"
                 disabled={pairSaveBusy || !selectedPair}
                 onClick={() => void handleSaveEAPair()}
               >
@@ -968,83 +875,39 @@ function ManagedAccountCard({
               {pairMessage ? <span className="status" role="status">{pairMessage}</span> : null}
             </div>
           </div>
-        ) : null}
-        {account.ea_mode === "CUSTOM" ? (
-          <div className="account-ea-actions">
-            <button type="button" disabled={eaBusy} onClick={() => void handleCustomEAPaused(!account.custom_ea_paused)}>
-              {account.custom_ea_paused ? "Jalankan EA" : "Pause EA"}
-            </button>
-            <a className="account-ea-link" href={`/account/ea-params?account=${account.id}`}>Atur parameter</a>
-            <button type="button" className="secondary" disabled={eaBusy} onClick={() => void handleServerEA()}>
-              Pakai EA server
-            </button>
-          </div>
-        ) : null}
-        {catalogEAs.length > 0 ? (
-          <div className="account-ea-catalog">
-            <label>
-              Pilih dari Catalog EA (otomatis terpasang)
-              <select
-                value={selectedCatalogEAId}
-                onChange={(event) => setSelectedCatalogEAId(event.target.value)}
-                disabled={eaBusy}
-              >
-                {catalogEAs.map((ea) => (
-                  <option key={ea.id} value={String(ea.id)}>
-                    {ea.name} ({ea.symbol} · {ea.timeframe})
-                  </option>
-                ))}
-              </select>
-            </label>
-            <div className="account-ea-actions">
-              <button type="button" disabled={eaBusy || !selectedCatalogEAId} onClick={() => void handleApplyCatalogEA()}>
-                {eaBusy ? "Memasang…" : "Pasang EA Catalog"}
-              </button>
-              <a className="account-ea-link" href="/ea-catalog">Lihat detail &amp; backtest ↗</a>
-            </div>
-          </div>
-        ) : null}
-        <div className="account-ea-upload">
+          {eaMessage ? <p className="status" role="status">{eaMessage}</p> : null}
+        </section>
+      ) : null}
+
+      <details className="account-identity-editor" open={needsBrokerLogin}>
+        <summary>
+          {needsBrokerLogin
+            ? "Langkah 1: Masukkan Password Broker & Cek Login"
+            : isCustomMode
+              ? "Ganti Password Broker"
+              : "Pengaturan Lot & Password Broker"}
+        </summary>
+        <form
+          className="form-grid managed-form"
+          onSubmit={handleSubmit}
+          onInput={onDirty}
+          onChange={onDirty}
+        >
           <label>
-            Unggah EA sendiri (.mq5 / .ex5, maks 10 MB)
-            <input type="file" accept=".mq5,.ex5,application/octet-stream,text/plain" onChange={(event) => setCustomEAFile(event.currentTarget.files?.[0] || null)} />
+            Password akun broker
+            <input
+              name="broker_password"
+              type="password"
+              autoComplete="off"
+              maxLength={128}
+              required
+              placeholder={
+                profile.configured
+                  ? "Isi untuk mengganti"
+                  : "Password trading"
+              }
+            />
           </label>
-          <button type="button" className="secondary" disabled={eaBusy || !customEAFile} onClick={() => void handleCustomEAUpload()}>
-            {eaBusy ? "Memproses…" : "Unggah"}
-          </button>
-        </div>
-        {eaMessage ? <p className="status" role="status">{eaMessage}</p> : null}
-      </section>
-      <p className={loginClass} role="status" aria-live="polite">
-        {loginMessage}
-      </p>
-      <div
-        className={`account-state account-state--${connectionModifier}`}
-        role="status"
-      >
-        <span>{connectionText}</span>
-      </div>
-      <form
-        className="form-grid managed-form"
-        onSubmit={handleSubmit}
-        onInput={onDirty}
-        onChange={onDirty}
-      >
-        <label>
-          Password akun broker
-          <input
-            name="broker_password"
-            type="password"
-            autoComplete="off"
-            maxLength={128}
-            required
-            placeholder={
-              profile.configured
-                ? "Isi untuk mengganti"
-                : "Password trading"
-            }
-          />
-        </label>
         <label hidden={isCustomMode}>
           Simbol XAUUSD (opsional)
           <input
@@ -1131,6 +994,97 @@ function ManagedAccountCard({
           </button>
         </div>
       </form>
+      </details>
+
+      <details className="account-identity-editor">
+        <summary>Pasang / Ganti EA (Catalog atau Upload .mq5/.ex5)</summary>
+        {catalogEAs.length > 0 ? (
+          <div className="account-ea-catalog">
+            <label>
+              Pilih dari Catalog EA
+              <select
+                value={selectedCatalogEAId}
+                onChange={(event) => setSelectedCatalogEAId(event.target.value)}
+                disabled={eaBusy}
+              >
+                {catalogEAs.map((ea) => (
+                  <option key={ea.id} value={String(ea.id)}>
+                    {ea.name} ({ea.symbol} · {ea.timeframe})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="account-ea-actions">
+              <button type="button" disabled={eaBusy || !selectedCatalogEAId} onClick={() => void handleApplyCatalogEA()}>
+                {eaBusy ? "Memasang…" : "Pasang EA Catalog"}
+              </button>
+              <a className="account-ea-link" href="/ea-catalog">Lihat katalog ↗</a>
+            </div>
+          </div>
+        ) : null}
+        <div className="account-ea-upload">
+          <label>
+            Unggah EA sendiri (.mq5 / .ex5, maks 10 MB)
+            <input type="file" accept=".mq5,.ex5,application/octet-stream,text/plain" onChange={(event) => setCustomEAFile(event.currentTarget.files?.[0] || null)} />
+          </label>
+          <button type="button" className="secondary" disabled={eaBusy || !customEAFile} onClick={() => void handleCustomEAUpload()}>
+            {eaBusy ? "Memproses…" : "Unggah"}
+          </button>
+        </div>
+        {!isCustomMode && eaMessage ? <p className="status" role="status">{eaMessage}</p> : null}
+      </details>
+
+      <details className="account-identity-editor">
+        <summary>Ganti akun login MT5</summary>
+        <p className="field-help">{isCustomMode ? "Jeda EA sebelum mengganti akun." : "Jeda copy sebelum mengganti akun."}</p>
+        {editingIdentity ? (
+          <form className="form-grid" onSubmit={handleIdentityUpdate}>
+            <label>Nama akun<input name="account_label" maxLength={80} defaultValue={account.label} required /></label>
+            <div className="broker-server-field">
+              <label htmlFor={`identity-server-query-${account.id}`}>Cari broker atau server MT5</label>
+              <input
+                id={`identity-server-query-${account.id}`}
+                type="search"
+                value={identityServerQuery}
+                maxLength={96}
+                autoComplete="off"
+                placeholder="Contoh: HFM atau HFMarketsGlobal-Live11"
+                onChange={(event) => {
+                  setIdentityServerQuery(event.currentTarget.value);
+                  setIdentitySelectedServer("");
+                }}
+              />
+              {identityManualServer ? (
+                <>
+                  <label htmlFor={`identity-server-manual-${account.id}`}>Nama server persis dari broker</label>
+                  <input id={`identity-server-manual-${account.id}`} name="server" value={identityServerText} maxLength={128} required onChange={(event) => setIdentityServerText(event.currentTarget.value)} />
+                </>
+              ) : (
+                <>
+                  <label htmlFor={`identity-server-select-${account.id}`}>Server akun MT5</label>
+                  <select id={`identity-server-select-${account.id}`} name="server" value={identitySelectedServer} required onChange={(event) => setIdentitySelectedServer(event.currentTarget.value)}>
+                    <option value="">Pilih server dari daftar MT5</option>
+                    {identityServerOptions.map((option) => <option key={`${option.company}:${option.name}`} value={option.name}>{option.name} — {option.company}</option>)}
+                  </select>
+                </>
+              )}
+              <span className="field-help" role="status">{identityServerSearchBusy ? "Mencari direktori server MT5…" : identityServerSearchMessage || "Ketik minimal 3 karakter nama broker atau server."}</span>
+              <button type="button" className="secondary server-manual-toggle" onClick={() => { setIdentityManualServer((manual) => !manual); setIdentityServerText(account.server); setIdentitySelectedServer(""); }}>
+                {identityManualServer ? "Pilih dari Daftar Server" : "Input Manual"}
+              </button>
+            </div>
+            <label>Nomor login MT5<input name="account_login" inputMode="numeric" maxLength={32} pattern="[0-9]+" defaultValue={account.login} required /></label>
+            <div className="toolbar">
+              <button type="submit" disabled={identityBusy || accountRunning}>{identityBusy ? "Menyimpan…" : "Simpan akun"}</button>
+              <button type="button" className="secondary" onClick={() => setEditingIdentity(false)}>Batal</button>
+            </div>
+          </form>
+        ) : (
+          <button type="button" className="secondary" disabled={accountRunning} onClick={() => { setIdentityServerQuery(account.server); setIdentitySelectedServer(account.server); setIdentityServerText(account.server); setEditingIdentity(true); }}>
+            {accountRunning ? (isCustomMode ? "Jeda EA sebelum mengganti akun" : "Jeda copy sebelum mengganti akun") : "Ubah server atau nomor login"}
+          </button>
+        )}
+      </details>
       {showSaveProgress && loaderPortalRoot ? createPortal(
         <div className="app-loading app-loading--overlay managed-save-overlay" role="status" aria-label="Proses penyimpanan pengaturan" aria-live="polite">
           <div className="managed-save-progress">
