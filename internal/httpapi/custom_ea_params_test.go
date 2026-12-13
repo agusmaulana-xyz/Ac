@@ -5,7 +5,7 @@ import "testing"
 func TestParseMQ5InputsAndValidation(t *testing.T) {
 	source := []byte("input double Lots = 0.10; // lot size\r\nsinput string Tag = \"abc\";\r\ninput group \"Risk Management\"\r\ninput int Magic=7;\r\nsinput group \"=== Trailing ===\";\r\ninput bool UseTrail = true;\r\n// input int Commented = 1;\r\n")
 	inputs := parseMQ5Inputs(source)
-	if len(inputs) != 4 || inputs[0].Name != "Lots" || inputs[0].Group != "" || inputs[0].Default != "0.10" || inputs[0].Comment != "lot size" || inputs[1].Default != "abc" || inputs[2].Name != "Magic" || inputs[2].Group != "Risk Management" || inputs[3].Name != "UseTrail" || inputs[3].Group != "=== Trailing ===" {
+	if len(inputs) != 4 || inputs[0].Name != "Lots" || inputs[0].Group != "" || inputs[0].Default != "0.10" || inputs[0].Comment != "lot size" || inputs[1].Default != "abc" || inputs[2].Name != "Magic" || inputs[2].Group != "Risk Management" || inputs[3].Name != "UseTrail" || inputs[3].Group != "Trailing" {
 		t.Fatalf("unexpected inputs: %+v", inputs)
 	}
 	if !validCustomEAParams(map[string]string{"Lots": "0.2"}, inputs) {

@@ -167,6 +167,27 @@ func parseMQ5Enums(text string) (map[string][]customEAInputOption, map[string]ma
 	return optionsByEnum, identToValByEnum
 }
 
+func cleanGroupTitle(raw string) string {
+	cleaned := strings.TrimSpace(strings.Trim(strings.TrimSpace(raw), "=-_*# "))
+	if cleaned != "" {
+		return cleaned
+	}
+	return strings.TrimSpace(raw)
+}
+
+func isVisualDividerInput(typeName, value string) bool {
+	if typeName != "string" {
+		return false
+	}
+	v := strings.TrimSpace(value)
+	if len(v) < 6 {
+		return false
+	}
+	return (strings.HasPrefix(v, "===") && strings.HasSuffix(v, "===")) ||
+		(strings.HasPrefix(v, "---") && strings.HasSuffix(v, "---")) ||
+		(strings.HasPrefix(v, "***") && strings.HasSuffix(v, "***"))
+}
+
 // parseMQ5Inputs lists the input variables of an .mq5 source, including enum
 // options and bool choices so the web UI renders MT5-accurate dropdowns.
 func parseMQ5Inputs(source []byte) []customEAInput {
@@ -180,7 +201,7 @@ func parseMQ5Inputs(source []byte) []customEAInput {
 	for _, rawLine := range strings.Split(text, "\n") {
 		line := strings.TrimRight(rawLine, "\r")
 		if gMatch := inputGroupDeclaration.FindStringSubmatch(line); gMatch != nil {
-			currentGroup = strings.TrimSpace(gMatch[1])
+			currentGroup = cleanGroupTitle(gMatch[1])
 			continue
 		}
 		match := inputDeclaration.FindStringSubmatch(line)
@@ -192,11 +213,15 @@ func parseMQ5Inputs(source []byte) []customEAInput {
 		if _, duplicate := seen[name]; duplicate || len(inputs) >= maxCustomEAParams {
 			continue
 		}
-		seen[name] = struct{}{}
 		value := strings.TrimSpace(match[3])
 		if len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"' {
 			value = value[1 : len(value)-1]
 		}
+		if isVisualDividerInput(typeName, value) {
+			currentGroup = cleanGroupTitle(value)
+			continue
+		}
+		seen[name] = struct{}{}
 		var opts []customEAInputOption
 		var byIdent map[string]string
 		if customOpts, ok := enumOptions[typeName]; ok {

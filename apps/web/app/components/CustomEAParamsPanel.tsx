@@ -84,14 +84,20 @@ type InputGroupBucket = {
   items: EAInput[];
 };
 
+function cleanGroupLabel(raw?: string): string {
+  const trimmed = (raw ?? "").trim();
+  const stripped = trimmed.replace(/^[\s=\-_*#]+|[\s=\-_*#]+$/g, "").trim();
+  return stripped || trimmed;
+}
+
 function groupEAInputs(inputs: EAInput[]): InputGroupBucket[] {
-  const hasNamedGroup = inputs.some((item) => Boolean(item.group && item.group.trim()));
+  const hasNamedGroup = inputs.some((item) => Boolean(cleanGroupLabel(item.group)));
   if (!hasNamedGroup) {
     return inputs.length > 0 ? [{ title: "", items: inputs }] : [];
   }
   const buckets: InputGroupBucket[] = [];
   for (const item of inputs) {
-    const title = item.group?.trim() || "Pengaturan Umum";
+    const title = cleanGroupLabel(item.group) || "Pengaturan Umum";
     const last = buckets[buckets.length - 1];
     if (last && last.title === title) {
       last.items.push(item);
@@ -352,13 +358,15 @@ export function CustomEAParamsPanel({ accountId }: { accountId: string }) {
           <div className="ea-params__groups">
             {groupedInputs.map((bucket, idx) =>
               bucket.title ? (
-                <fieldset key={`${bucket.title}-${idx}`} className="ea-params__group">
-                  <legend className="ea-params__group-head">
-                    <span>{bucket.title}</span>
-                    <small>{bucket.items.length} parameter</small>
-                  </legend>
-                  <div className="ea-params__grid">{bucket.items.map(renderField)}</div>
-                </fieldset>
+                <div key={`${bucket.title}-${idx}`} className="ea-params__group-card">
+                  <div className="ea-params__group-bar">
+                    <h3>{bucket.title}</h3>
+                    <span className="ea-params__group-count">{bucket.items.length} parameter</span>
+                  </div>
+                  <div className="ea-params__group-body">
+                    <div className="ea-params__grid">{bucket.items.map(renderField)}</div>
+                  </div>
+                </div>
               ) : (
                 <div key={`ungrouped-${idx}`} className="ea-params__grid">
                   {bucket.items.map(renderField)}
