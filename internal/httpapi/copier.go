@@ -178,6 +178,10 @@ func (api copierAPI) reportCustomEAInputs(w http.ResponseWriter, r *http.Request
 			input.Type = "string"
 		}
 		input.Comment = ""
+		input.Group = strings.TrimSpace(input.Group)
+		if len(input.Group) > 120 || strings.ContainsAny(input.Group, "\x00\r\n") {
+			input.Group = ""
+		}
 	}
 	encoded, err := json.Marshal(payload.Inputs)
 	if err != nil {

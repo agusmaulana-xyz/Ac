@@ -22,6 +22,7 @@ type discoveredInput struct {
 	Type    string `json:"type"`
 	Default string `json:"default"`
 	Comment string `json:"comment"`
+	Group   string `json:"group,omitempty"`
 }
 
 var chartInputName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
@@ -80,7 +81,7 @@ func (w *worker) discoverCustomInputs(j job) {
 		return
 	}
 	defer w.killTerminalsIn(accountDir)
-	deadline := time.After(90 * time.Second)
+	deadline := time.After(150 * time.Second)
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 wait:
@@ -142,7 +143,7 @@ func (w *worker) captureRunningInputs(j job, c *child) bool {
 	w.checkMu.Lock()
 	attempts := w.captureAttempts[j.AccountID]
 	w.checkMu.Unlock()
-	if attempts >= maxCaptureAttempts || time.Since(c.startedAt) < 90*time.Second {
+	if attempts >= maxCaptureAttempts || time.Since(c.startedAt) < 35*time.Second {
 		return false
 	}
 	w.checkMu.Lock()
@@ -246,6 +247,7 @@ func parseChartInputs(text string) ([]discoveredInput, bool) {
 	// indicators do, instead of inside an <inputs> section.
 	loose := make([]discoveredInput, 0)
 	seen := map[string]struct{}{}
+	currentGroup := ""
 	add := func(list *[]discoveredInput, line string) {
 		name, value, ok := strings.Cut(line, "=")
 		// Lines such as "Lots,F=0" hold optimizer metadata, not an input.
@@ -256,7 +258,14 @@ func parseChartInputs(text string) ([]discoveredInput, bool) {
 			return
 		}
 		seen[name] = struct{}{}
-		*list = append(*list, discoveredInput{Name: name, Type: guessInputType(value), Default: value})
+		trimmed := strings.TrimSpace(value)
+		if isVisualDividerValue(trimmed) {
+			if title := strings.TrimSpace(strings.Trim(trimmed, "=-_*# ")); title != "" {
+				currentGroup = title
+			}
+			return
+		}
+		*list = append(*list, discoveredInput{Name: name, Type: guessInputType(value), Default: value, Group: currentGroup})
 	}
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimSpace(line)
@@ -292,6 +301,15 @@ var chartHeaderKeys = map[string]bool{
 	"name": true, "path": true, "expertmode": true, "fixed_height": true, "apply": true, "show_data": true,
 	"scale_inherit": true, "scale_line": true, "scale_line_percent": true, "scale_line_value": true,
 	"scale_fix_min": true, "scale_fix_min_val": true, "scale_fix_max": true, "scale_fix_max_val": true,
+}
+
+func isVisualDividerValue(value string) bool {
+	if len(value) < 6 {
+		return false
+	}
+	return (strings.HasPrefix(value, "===") && strings.HasSuffix(value, "===")) ||
+		(strings.HasPrefix(value, "---") && strings.HasSuffix(value, "---")) ||
+		(strings.HasPrefix(value, "***") && strings.HasSuffix(value, "***"))
 }
 
 func guessInputType(value string) string {

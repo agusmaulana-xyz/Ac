@@ -22,20 +22,22 @@ type customEAInputOption struct {
 	Label string `json:"label"`
 }
 
-// customEAInput describes one tunable `input` declared by an uploaded .mq5.
+// customEAInput describes one tunable `input` declared by an uploaded .mq5 or discovered from .ex5.
 type customEAInput struct {
 	Name    string                `json:"name"`
 	Type    string                `json:"type"`
 	Default string                `json:"default"`
 	Comment string                `json:"comment"`
+	Group   string                `json:"group,omitempty"`
 	Options []customEAInputOption `json:"options,omitempty"`
 }
 
 var (
-	inputDeclaration = regexp.MustCompile(`^\s*(?:input|sinput)\s+([A-Za-z_][A-Za-z0-9_]*)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:=\s*(.*?))?\s*;\s*(?://\s*(.*))?$`)
-	enumBlockPattern = regexp.MustCompile(`(?s)\benum\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{([^}]*)\}\s*;`)
-	enumEntryPattern = regexp.MustCompile(`^\s*([A-Za-z_][A-Za-z0-9_]*)(?:\s*=\s*([+-]?\d+))?\s*,?\s*(?://\s*(.*))?$`)
-	paramNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
+	inputGroupDeclaration = regexp.MustCompile(`^\s*(?:input|sinput)\s+group\s+"([^"]*)"\s*;?\s*(?://.*)?$`)
+	inputDeclaration      = regexp.MustCompile(`^\s*(?:input|sinput)\s+([A-Za-z_][A-Za-z0-9_]*)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:=\s*(.*?))?\s*;\s*(?://\s*(.*))?$`)
+	enumBlockPattern      = regexp.MustCompile(`(?s)\benum\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{([^}]*)\}\s*;`)
+	enumEntryPattern      = regexp.MustCompile(`^\s*([A-Za-z_][A-Za-z0-9_]*)(?:\s*=\s*([+-]?\d+))?\s*,?\s*(?://\s*(.*))?$`)
+	paramNamePattern      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
 )
 
 func builtinMQL5Enum(typeName string) ([]customEAInputOption, map[string]string) {
@@ -174,8 +176,14 @@ func parseMQ5Inputs(source []byte) []customEAInput {
 	enumOptions, enumIdents := parseMQ5Enums(text)
 	inputs := make([]customEAInput, 0)
 	seen := map[string]struct{}{}
-	for _, line := range strings.Split(text, "\n") {
-		match := inputDeclaration.FindStringSubmatch(strings.TrimRight(line, "\r"))
+	currentGroup := ""
+	for _, rawLine := range strings.Split(text, "\n") {
+		line := strings.TrimRight(rawLine, "\r")
+		if gMatch := inputGroupDeclaration.FindStringSubmatch(line); gMatch != nil {
+			currentGroup = strings.TrimSpace(gMatch[1])
+			continue
+		}
+		match := inputDeclaration.FindStringSubmatch(line)
 		if match == nil {
 			continue
 		}
@@ -208,6 +216,7 @@ func parseMQ5Inputs(source []byte) []customEAInput {
 			Type:    typeName,
 			Default: value,
 			Comment: strings.TrimSpace(match[4]),
+			Group:   currentGroup,
 			Options: opts,
 		})
 	}
@@ -326,8 +335,9 @@ func (api clientMT5API) customEAParams(w http.ResponseWriter, r *http.Request) {
 	}
 	var payload struct {
 		Params map[string]string `json:"params"`
+		Inputs []customEAInput   `json:"inputs,omitempty"`
 	}
-	if err := decodeJSON(w, r, &payload, 128<<10); err != nil || payload.Params == nil || !validCustomEAParams(payload.Params, inputs) {
+	if err := decodeJSON(w, r, &payload, 256<<10); err != nil || payload.Params == nil || !validCustomEAParams(payload.Params, inputs) {
 		writeError(w, http.StatusUnprocessableEntity, "Parameter EA tidak valid")
 		return
 	}
@@ -336,7 +346,45 @@ func (api clientMT5API) customEAParams(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "Parameter EA tidak valid")
 		return
 	}
-	if _, err := api.pool.Exec(ctx, `UPDATE mt5_accounts SET custom_ea_params=$3 WHERE id=$1 AND owner_id=$2 AND ea_mode='CUSTOM'`, accountID, ownerID, string(encoded)); err != nil {
+	// If this is a compiled .ex5 whose input schema has not been discovered yet
+	// and the client imported a .set preset, persist the parsed input schema so
+	// future visits render typed & grouped controls immediately.
+	var importedInputsJSON sql.NullString
+	if len(inputs) == 0 && len(payload.Inputs) > 0 && len(payload.Inputs) <= maxCustomEAParams {
+		clean := make([]customEAInput, 0, len(payload.Inputs))
+		seen := map[string]struct{}{}
+		for _, item := range payload.Inputs {
+			if !paramNamePattern.MatchString(item.Name) || len(item.Default) > maxCustomEAParamValue || strings.ContainsAny(item.Default, "\x00\r\n") {
+				continue
+			}
+			if _, dup := seen[item.Name]; dup {
+				continue
+			}
+			seen[item.Name] = struct{}{}
+			t := item.Type
+			switch t {
+			case "bool", "int", "double", "string":
+			default:
+				t = "string"
+			}
+			grp := strings.TrimSpace(item.Group)
+			if len(grp) > 120 || strings.ContainsAny(grp, "\x00\r\n") {
+				grp = ""
+			}
+			clean = append(clean, customEAInput{Name: item.Name, Type: t, Default: item.Default, Group: grp})
+		}
+		if len(clean) > 0 {
+			if b, err := json.Marshal(clean); err == nil {
+				importedInputsJSON = sql.NullString{String: string(b), Valid: true}
+			}
+		}
+	}
+	if importedInputsJSON.Valid {
+		if _, err := api.pool.Exec(ctx, `UPDATE mt5_accounts SET custom_ea_params=$3, custom_ea_inputs=COALESCE(custom_ea_inputs, $4) WHERE id=$1 AND owner_id=$2 AND ea_mode='CUSTOM'`, accountID, ownerID, string(encoded), importedInputsJSON.String); err != nil {
+			writeError(w, http.StatusServiceUnavailable, "Parameter EA tidak dapat disimpan")
+			return
+		}
+	} else if _, err := api.pool.Exec(ctx, `UPDATE mt5_accounts SET custom_ea_params=$3 WHERE id=$1 AND owner_id=$2 AND ea_mode='CUSTOM'`, accountID, ownerID, string(encoded)); err != nil {
 		writeError(w, http.StatusServiceUnavailable, "Parameter EA tidak dapat disimpan")
 		return
 	}

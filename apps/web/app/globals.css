@@ -3004,3 +3004,62 @@ footer {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* Grouped EA Parameter Blocks & EX5 Discovery Banner */
+.ea-params__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ea-params__groups {
+  display: grid;
+  gap: 16px;
+}
+.ea-params__group {
+  margin: 0;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--panel-raised) 50%, var(--panel));
+}
+.ea-params__group-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 750;
+  letter-spacing: 0.01em;
+}
+.ea-params__group-head small {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.ea-params__ex5-banner {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--action) 40%, var(--line));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--action) 8%, var(--panel));
+}
+.ea-params__ex5-banner strong {
+  font-size: 13.5px;
+  color: var(--ink);
+}
+.ea-params__ex5-banner p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+@media (max-width: 640px) {
+  .ea-params__group {
+    padding: 12px;
+  }
+}
