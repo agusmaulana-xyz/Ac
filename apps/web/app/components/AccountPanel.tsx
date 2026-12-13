@@ -11,7 +11,6 @@ import {
   type Tone,
 } from "../lib/format";
 import { AccountPerformanceDetails } from "./AccountPerformanceDetails";
-import { ClientRedeemPanel } from "./ClientRedeemPanel";
 
 type Plan = {
   name: string;
@@ -1488,6 +1487,56 @@ export function AccountPanel() {
   };
 
   const [accountTab, setAccountTab] = useState<"accounts" | "performance" | "billing">("accounts");
+  const [redeemCode, setRedeemCode] = useState("");
+  const [redeemBusy, setRedeemBusy] = useState(false);
+  const [redeemError, setRedeemError] = useState("");
+  const [redeemSuccess, setRedeemSuccess] = useState<string | null>(null);
+  const connectFormRef = useRef<HTMLFormElement | null>(null);
+
+  const handleInlineRedeem = async () => {
+    setRedeemError("");
+    const code = redeemCode.trim().toUpperCase();
+    if (!code) {
+      setRedeemError("Masukkan kode redeem terlebih dahulu.");
+      return;
+    }
+    const form = connectFormRef.current;
+    const formData = form ? new FormData(form) : null;
+    const label = String(formData?.get("label") ?? "").trim() || "Akun Server Gratis";
+    const login = String(formData?.get("login") ?? "").trim();
+    const server = (manualServerEntry ? manualServer : selectedBrokerServer).trim();
+    if (!server) {
+      setRedeemError("Pilih atau isi nama server broker MT5 terlebih dahulu.");
+      return;
+    }
+    if (!login || !/^[0-9]+$/.test(login)) {
+      setRedeemError("Isi nomor akun broker MT5 (hanya angka) terlebih dahulu.");
+      return;
+    }
+    setRedeemBusy(true);
+    try {
+      const resp = await apiRequest<{ message?: string }>("mt5/redeem", {
+        method: "POST",
+        body: JSON.stringify({ code, label, server, login }),
+      });
+      setRedeemCode("");
+      form?.reset();
+      setServerSearch("");
+      setServerOptions([]);
+      setSelectedBrokerServer("");
+      setManualServer("");
+      setShowAccountForm(false);
+      await loadAccounts();
+      setRedeemSuccess(
+        resp.message ||
+          "Kode redeem berhasil ditukar! Akun server MT5 Anda sudah aktif — silakan masukkan password broker pada kartu akun untuk mulai login."
+      );
+    } catch (err) {
+      setRedeemError(err instanceof Error ? err.message : "Kode redeem tidak dapat ditukarkan.");
+    } finally {
+      setRedeemBusy(false);
+    }
+  };
   const performanceGroups = performance?.performance_groups ?? [];
   const hasEaAccount = accounts.some(
     (account) => account.execution_mode !== "MANAGED"
@@ -1554,7 +1603,7 @@ export function AccountPanel() {
         <p className="section-help">
           Sewa server MT5 dibayar di muka. Setelah pembayaran terverifikasi, pilih EA dari server atau unggah EA Anda untuk dipasang otomatis.
         </p>
-        <form id="account-form" onSubmit={handleConnectSubmit}>
+        <form id="account-form" ref={connectFormRef} onSubmit={handleConnectSubmit}>
           <fieldset className="plan-picker plan-picker--compact">
             <legend>Sewa server</legend>
             <label>
@@ -1841,6 +1890,38 @@ export function AccountPanel() {
                 onInvalid={handleLoginInvalid}
               />
             </label>
+            <div className="redeem-inline">
+              <label htmlFor="redeem-code-inline">
+                Kode redeem (opsional)
+                <small className="field-help">
+                  Punya kode redeem? Isi data akun di atas lalu masukkan kode dan klik Tukar Kode tanpa perlu membayar.
+                </small>
+              </label>
+              <div className="redeem-inline__row">
+                <input
+                  id="redeem-code-inline"
+                  type="text"
+                  value={redeemCode}
+                  onChange={(event) => setRedeemCode(event.currentTarget.value.toUpperCase())}
+                  placeholder="Contoh: ALG-XXXX-XXXX"
+                  maxLength={48}
+                />
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={redeemBusy}
+                  aria-busy={redeemBusy}
+                  onClick={() => void handleInlineRedeem()}
+                >
+                  {redeemBusy ? "Menukarkan…" : "Tukar Kode"}
+                </button>
+              </div>
+              {redeemError ? (
+                <p className="status tone-neg" role="status" style={{ margin: 0 }}>
+                  {redeemError}
+                </p>
+              ) : null}
+            </div>
           </div>
           <div className="form-actions">
             <button type="submit" disabled={connectingAccount} aria-busy={connectingAccount}>{connectingAccount ? "Menyiapkan pembayaran…" : "Lanjutkan ke pembayaran"}</button>
@@ -1932,10 +2013,6 @@ export function AccountPanel() {
         </p>
         <p className="muted" aria-live="polite">{realtimeStatus}</p>
       </section>
-
-      <div hidden={accountTab !== "billing"}>
-        <ClientRedeemPanel onRedeemed={() => void loadAccounts()} />
-      </div>
 
       <section hidden={accountTab !== "accounts"}>
         <div className="list-toolbar">
@@ -2054,6 +2131,36 @@ export function AccountPanel() {
           Jangan bagikan token. Jika bocor, pilih <strong>Rotasi token</strong>.
         </p>
       </section>
+
+      {redeemSuccess ? (
+        <div
+          className="redeem-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="redeem-success-title"
+          onClick={() => {
+            setRedeemSuccess(null);
+            setAccountTab("accounts");
+          }}
+        >
+          <div className="redeem-modal" onClick={(event) => event.stopPropagation()}>
+            <div className="redeem-modal__icon" aria-hidden="true">✓</div>
+            <h3 id="redeem-success-title">Kode Redeem Berhasil!</h3>
+            <p>{redeemSuccess}</p>
+            <div className="redeem-modal__actions">
+              <button
+                type="button"
+                onClick={() => {
+                  setRedeemSuccess(null);
+                  setAccountTab("accounts");
+                }}
+              >
+                Lihat Akun MT5
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
     </main>
   );

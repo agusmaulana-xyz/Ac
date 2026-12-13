@@ -3081,3 +3081,76 @@ footer {
   --font-inter: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-jakarta: "Plus Jakarta Sans", "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
 }
+
+/* Inline Redeem Code inside Sewa Server MT5 form & Success Popup */
+.redeem-inline {
+  display: grid;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+}
+.redeem-inline__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+.redeem-inline__row button {
+  white-space: nowrap;
+}
+.redeem-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgb(4 10 18 / 68%);
+  backdrop-filter: blur(4px);
+}
+.redeem-modal {
+  width: min(100%, 420px);
+  display: grid;
+  gap: 12px;
+  justify-items: center;
+  text-align: center;
+  padding: 24px 22px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--panel);
+  box-shadow: var(--shadow-soft);
+}
+.redeem-modal__icon {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 999px;
+  background: rgb(34 197 94 / 16%);
+  border: 1px solid rgb(34 197 94 / 45%);
+  color: #22c55e;
+  font-size: 26px;
+  font-weight: 800;
+}
+.redeem-modal h3 {
+  margin: 0;
+  font-size: 18px;
+  color: var(--ink);
+}
+.redeem-modal p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.redeem-modal__actions {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  margin-top: 4px;
+}
+@media (max-width: 480px) {
+  .redeem-inline__row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}
