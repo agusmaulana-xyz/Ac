@@ -298,6 +298,8 @@ CREATE TABLE IF NOT EXISTS managed_copy_profiles (
     max_lot_per_order FLOAT NOT NULL, 
     max_lot_total FLOAT NOT NULL, 
     max_open_positions INTEGER NOT NULL, 
+    tp_pips FLOAT NOT NULL DEFAULT 0, 
+    sl_pips FLOAT NOT NULL DEFAULT 0, 
     login_status VARCHAR(24) NOT NULL, 
     login_message VARCHAR(240), 
     active INTEGER NOT NULL, 

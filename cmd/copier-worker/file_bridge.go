@@ -121,6 +121,18 @@ func writeBridgeResponse(path string, id uint64, status int, body []byte) error 
 	return nil
 }
 
+func mt5CommonFilesDir() (string, error) {
+	base := os.Getenv("APPDATA")
+	if base == "" {
+		var err error
+		base, err = os.UserConfigDir()
+		if err != nil {
+			return "", err
+		}
+	}
+	return filepath.Join(base, "MetaQuotes", "Terminal", "Common", "Files"), nil
+}
+
 func renameWithRetry(src, dst string) error {
 	var lastErr error
 	for attempt := 0; attempt < 6; attempt++ {

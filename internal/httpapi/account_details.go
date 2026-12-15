@@ -92,6 +92,58 @@ func (api mt5AccountDetailsAPI) details(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, 200, data)
 }
 
+func (api mt5AccountDetailsAPI) deleteAccount(w http.ResponseWriter, r *http.Request) {
+	if !api.authorized(w, r) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	id, err := strconv.ParseInt(r.PathValue("account_id"), 10, 64)
+	if err != nil || id < 1 {
+		writeError(w, 404, "Akun MT5 tidak ditemukan")
+		return
+	}
+	tx, err := api.pool.Begin(ctx)
+	if err != nil {
+		writeError(w, 503, "Akun MT5 tidak dapat dihapus saat ini")
+		return
+	}
+	defer tx.Rollback(ctx)
+	var label string
+	if err := tx.QueryRow(ctx, `SELECT label FROM mt5_accounts WHERE id=$1 AND role='follower'`, id).Scan(&label); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, 404, "Akun MT5 tidak ditemukan")
+			return
+		}
+		writeError(w, 503, "Akun MT5 tidak dapat diperiksa")
+		return
+	}
+	_, _ = tx.Exec(ctx, `UPDATE payment_orders SET account_id=NULL WHERE account_id=$1`, id)
+	_, _ = tx.Exec(ctx, `UPDATE redeem_code_redemptions SET account_id=NULL WHERE account_id=$1`, id)
+	for _, stmt := range []string{
+		`DELETE FROM managed_copy_profiles WHERE account_id=$1`,
+		`DELETE FROM mt5_account_state WHERE account_id=$1`,
+		`DELETE FROM mt5_history_deals WHERE account_id=$1`,
+		`DELETE FROM mt5_account_daily_profit WHERE account_id=$1`,
+		`DELETE FROM mt5_accounts WHERE id=$1 AND role='follower'`,
+	} {
+		if _, err := tx.Exec(ctx, stmt, id); err != nil {
+			writeError(w, 503, "Gagal menghapus akun MT5 dari database")
+			return
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		writeError(w, 503, "Gagal menyimpan penghapusan akun MT5")
+		return
+	}
+	writeJSON(w, 200, map[string]any{
+		"status":  "deleted",
+		"id":      id,
+		"label":   label,
+		"message": "Akun MT5 dihapus. Worker akan menghentikan dan membersihkan folder terminal secara otomatis.",
+	})
+}
+
 func (api mt5AccountDetailsAPI) authorized(w http.ResponseWriter, r *http.Request) bool {
 	if state := SessionFromRequest(r); state != nil {
 		if username, ok := state.Values["admin_username"].(string); ok && username != "" {

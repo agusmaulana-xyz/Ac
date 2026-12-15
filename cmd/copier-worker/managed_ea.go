@@ -142,6 +142,8 @@ func (w *worker) prepareManagedEA(j job, token, terminalDir, name string, report
 		fmt.Sprintf("MaxLotPerOrder=%.8f||%.8f||0.01||100.0||N", j.MaxLotPerOrder, j.MaxLotPerOrder),
 		fmt.Sprintf("MaxLotTotal=%.8f||%.8f||0.01||1000.0||N", j.MaxLotTotal, j.MaxLotTotal),
 		fmt.Sprintf("MaxOpenPositions=%d||%d||1||1000||N", j.MaxOpenPositions, j.MaxOpenPositions),
+		fmt.Sprintf("CustomTPPips=%.2f||%.2f||0.0||100000.0||N", j.TPPips, j.TPPips),
+		fmt.Sprintf("CustomSLPips=%.2f||%.2f||0.0||100000.0||N", j.SLPips, j.SLPips),
 		"ReverseDirection=false||false||false||true||N",
 		fmt.Sprintf("DryRun=%t||false||false||true||N", reportOnly),
 	}
@@ -244,6 +246,8 @@ func (w *worker) prepareConsolidatedReporterChart(j job, token, terminalDir, sym
 		fmt.Sprintf("MaxLotPerOrder=%.8f", j.MaxLotPerOrder),
 		fmt.Sprintf("MaxLotTotal=%.8f", j.MaxLotTotal),
 		fmt.Sprintf("MaxOpenPositions=%d", j.MaxOpenPositions),
+		fmt.Sprintf("CustomTPPips=%.2f", j.TPPips),
+		fmt.Sprintf("CustomSLPips=%.2f", j.SLPips),
 		"ReverseDirection=false",
 		"</inputs>",
 		"</expert>",

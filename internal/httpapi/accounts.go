@@ -231,7 +231,8 @@ func (api clientMT5API) listAccounts(w http.ResponseWriter, r *http.Request) {
 		       s.terminal_trade_allowed, s.expert_trade_allowed,
 	       p.account_id, p.login_status, p.login_message, p.follower_symbol, p.active, p.status,
 		       p.status_message, p.last_seen_at, p.updated_at, p.mode_lot, p.ratio_lot,
-		       p.lot_tetap, p.max_lot_per_order, p.max_lot_total, p.max_open_positions
+		       p.lot_tetap, p.max_lot_per_order, p.max_lot_total, p.max_open_positions,
+		       COALESCE(p.tp_pips, 0), COALESCE(p.sl_pips, 0)
 		FROM mt5_accounts a
 		LEFT JOIN mt5_account_state s ON s.account_id = a.id
 		LEFT JOIN managed_copy_profiles p ON p.account_id = a.id
@@ -260,13 +261,13 @@ func (api clientMT5API) listAccounts(w http.ResponseWriter, r *http.Request) {
 		var profileActive sql.NullBool
 		var profileSeen, profileUpdated sql.NullTime
 		var lotMode sql.NullString
-		var ratio, fixedLot, maxOrder, maxTotal sql.NullFloat64
+		var ratio, fixedLot, maxOrder, maxTotal, tpPips, slPips sql.NullFloat64
 		var maxPositions sql.NullInt64
 		if err := rows.Scan(&id, &label, &server, &login, &plan, &mode, &active, &lastSeen, &createdAt, &rentalExpires, &eaMode, &customEAName, &customEAPaused,
 			&customEASymbol, &brokerSymbolsRaw,
 			&balance, &equity, &floating, &currency, &tradeMode, &stateObserved, &terminalAllowed, &expertAllowed,
 			&profileID, &loginStatus, &loginMessage, &followerSymbol, &profileActive, &profileStatus,
-			&statusMessage, &profileSeen, &profileUpdated, &lotMode, &ratio, &fixedLot, &maxOrder, &maxTotal, &maxPositions); err != nil {
+			&statusMessage, &profileSeen, &profileUpdated, &lotMode, &ratio, &fixedLot, &maxOrder, &maxTotal, &maxPositions, &tpPips, &slPips); err != nil {
 			writeError(w, http.StatusServiceUnavailable, "Daftar akun MT5 tidak dapat dibaca")
 			return
 		}
@@ -321,6 +322,7 @@ func (api clientMT5API) listAccounts(w http.ResponseWriter, r *http.Request) {
 				"mode_lot": lotMode.String, "ratio_lot": ratio.Float64, "lot_tetap": fixedLot.Float64,
 				"max_lot_per_order": maxOrder.Float64, "max_lot_total": maxTotal.Float64,
 				"max_open_positions": maxPositions.Int64,
+				"tp_pips": tpPips.Float64, "sl_pips": slPips.Float64,
 			}
 		}
 		result = append(result, payload)

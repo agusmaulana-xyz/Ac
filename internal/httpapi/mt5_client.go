@@ -36,6 +36,8 @@ type managedCopySetupRequest struct {
 	MaxLotPerOrder   requestField[float64] `json:"max_lot_per_order"`
 	MaxLotTotal      requestField[float64] `json:"max_lot_total"`
 	MaxOpenPositions requestField[int]     `json:"max_open_positions"`
+	TPPips           requestField[float64] `json:"tp_pips"`
+	SLPips           requestField[float64] `json:"sl_pips"`
 }
 
 type requestField[T any] struct {
@@ -65,12 +67,13 @@ func (api clientMT5API) configureManagedCopy(w http.ResponseWriter, r *http.Requ
 		writeError(w, 422, "Pengaturan managed copy tidak valid")
 		return
 	}
-	if !p.BrokerPassword.Present || p.BrokerPassword.Null || p.FollowerSymbol.Null || p.ModeLot.Null || p.RatioLot.Null || p.FixedLot.Null || p.MaxLotPerOrder.Null || p.MaxLotTotal.Null || p.MaxOpenPositions.Null {
+	if !p.BrokerPassword.Present || p.BrokerPassword.Null || p.FollowerSymbol.Null || p.ModeLot.Null || p.RatioLot.Null || p.FixedLot.Null || p.MaxLotPerOrder.Null || p.MaxLotTotal.Null || p.MaxOpenPositions.Null || p.TPPips.Null || p.SLPips.Null {
 		writeError(w, 422, "Pengaturan managed copy tidak valid")
 		return
 	}
 	password, symbol, mode := p.BrokerPassword.Value, "", "rasio"
 	ratio, fixedLot, orderLot, totalLot, positions := 1.0, 0.01, 0.05, 0.10, 3
+	tpPips, slPips := 0.0, 0.0
 	if p.FollowerSymbol.Present {
 		symbol = p.FollowerSymbol.Value
 	}
@@ -92,12 +95,18 @@ func (api clientMT5API) configureManagedCopy(w http.ResponseWriter, r *http.Requ
 	if p.MaxOpenPositions.Present {
 		positions = p.MaxOpenPositions.Value
 	}
+	if p.TPPips.Present {
+		tpPips = p.TPPips.Value
+	}
+	if p.SLPips.Present {
+		slPips = p.SLPips.Value
+	}
 	if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(symbol)), "XAUUSD247") {
 		writeError(w, 422, "Simbol XAUUSD247 tidak didukung. Kosongkan simbol agar sistem memilih simbol akun yang tersedia.")
 		return
 	}
-	if !validLength(password, 1, 128) || len(symbol) > 64 || (symbol != "" && !followerSymbolInput.MatchString(symbol)) || (mode != "tetap" && mode != "rasio") || !finite(ratio) || ratio <= 0 || ratio > 5 || !finite(fixedLot) || fixedLot <= 0 || !finite(orderLot) || orderLot <= 0 || orderLot > 5 || !finite(totalLot) || totalLot <= 0 || totalLot > 10 || orderLot > totalLot || positions < 1 || positions > 50 {
-		writeError(w, 422, "Pengaturan lot atau kredensial broker tidak valid")
+	if !validLength(password, 1, 128) || len(symbol) > 64 || (symbol != "" && !followerSymbolInput.MatchString(symbol)) || (mode != "tetap" && mode != "rasio") || !finite(ratio) || ratio <= 0 || ratio > 5 || !finite(fixedLot) || fixedLot <= 0 || !finite(orderLot) || orderLot <= 0 || orderLot > 5 || !finite(totalLot) || totalLot <= 0 || totalLot > 10 || orderLot > totalLot || positions < 1 || positions > 50 || !finite(tpPips) || tpPips < 0 || tpPips > 100000 || !finite(slPips) || slPips < 0 || slPips > 100000 {
+		writeError(w, 422, "Pengaturan lot, TP/SL pips, atau kredensial broker tidak valid")
 		return
 	}
 	accountID, ok := pathAccountID(r)
@@ -140,7 +149,7 @@ func (api clientMT5API) configureManagedCopy(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	now := time.Now().UTC()
-	_, err = tx.Exec(ctx, `INSERT INTO managed_copy_profiles(account_id,password_ciphertext,follower_symbol,mode_lot,ratio_lot,lot_tetap,max_lot_per_order,max_lot_total,max_open_positions,login_status,login_message,active,status,status_message,last_seen_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'CHECKING','Memeriksa login dan kesiapan terminal MT5.',FALSE,'PAUSED',NULL,NULL,$10) ON CONFLICT(account_id) DO UPDATE SET password_ciphertext=EXCLUDED.password_ciphertext,follower_symbol=EXCLUDED.follower_symbol,mode_lot=EXCLUDED.mode_lot,ratio_lot=EXCLUDED.ratio_lot,lot_tetap=EXCLUDED.lot_tetap,max_lot_per_order=EXCLUDED.max_lot_per_order,max_lot_total=EXCLUDED.max_lot_total,max_open_positions=EXCLUDED.max_open_positions,login_status='CHECKING',login_message='Memeriksa login dan kesiapan terminal MT5.',active=FALSE,status='PAUSED',status_message=NULL,updated_at=EXCLUDED.updated_at`, accountID, ciphertext, symbol, mode, ratio, fixedLot, orderLot, totalLot, positions, now)
+	_, err = tx.Exec(ctx, `INSERT INTO managed_copy_profiles(account_id,password_ciphertext,follower_symbol,mode_lot,ratio_lot,lot_tetap,max_lot_per_order,max_lot_total,max_open_positions,tp_pips,sl_pips,login_status,login_message,active,status,status_message,last_seen_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'CHECKING','Memeriksa login dan kesiapan terminal MT5.',FALSE,'PAUSED',NULL,NULL,$12) ON CONFLICT(account_id) DO UPDATE SET password_ciphertext=EXCLUDED.password_ciphertext,follower_symbol=EXCLUDED.follower_symbol,mode_lot=EXCLUDED.mode_lot,ratio_lot=EXCLUDED.ratio_lot,lot_tetap=EXCLUDED.lot_tetap,max_lot_per_order=EXCLUDED.max_lot_per_order,max_lot_total=EXCLUDED.max_lot_total,max_open_positions=EXCLUDED.max_open_positions,tp_pips=EXCLUDED.tp_pips,sl_pips=EXCLUDED.sl_pips,login_status='CHECKING',login_message='Memeriksa login dan kesiapan terminal MT5.',active=FALSE,status='PAUSED',status_message=NULL,updated_at=EXCLUDED.updated_at`, accountID, ciphertext, symbol, mode, ratio, fixedLot, orderLot, totalLot, positions, tpPips, slPips, now)
 	if err != nil {
 		writeError(w, 503, "Pengaturan managed copy tidak dapat disimpan")
 		return
@@ -158,14 +167,14 @@ func (api clientMT5API) writeManagedProfile(ctx context.Context, w http.Response
 	var active bool
 	var lastSeen sql.NullTime
 	var mode string
-	var ratio, fixedLot, orderLot, totalLot float64
+	var ratio, fixedLot, orderLot, totalLot, tpPips, slPips float64
 	var positions int
-	err := api.pool.QueryRow(ctx, `SELECT login_status,login_message,follower_symbol,active,status,status_message,last_seen_at,mode_lot,ratio_lot,lot_tetap,max_lot_per_order,max_lot_total,max_open_positions FROM managed_copy_profiles WHERE account_id=$1`, accountID).Scan(&loginStatus, &loginMessage, &symbol, &active, &status, &statusMessage, &lastSeen, &mode, &ratio, &fixedLot, &orderLot, &totalLot, &positions)
+	err := api.pool.QueryRow(ctx, `SELECT login_status,login_message,follower_symbol,active,status,status_message,last_seen_at,mode_lot,ratio_lot,lot_tetap,max_lot_per_order,max_lot_total,max_open_positions,COALESCE(tp_pips,0),COALESCE(sl_pips,0) FROM managed_copy_profiles WHERE account_id=$1`, accountID).Scan(&loginStatus, &loginMessage, &symbol, &active, &status, &statusMessage, &lastSeen, &mode, &ratio, &fixedLot, &orderLot, &totalLot, &positions, &tpPips, &slPips)
 	if err != nil {
 		writeError(w, 503, "Profil managed copy tidak tersedia")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"configured": true, "login_status": loginStatus, "login_message": nullableString(loginMessage), "follower_symbol": symbol, "active": active, "status": status, "status_message": nullableString(statusMessage), "last_seen_at": nullableWIB(lastSeen, time.FixedZone("WIB", 7*60*60)), "mode_lot": mode, "ratio_lot": ratio, "lot_tetap": fixedLot, "max_lot_per_order": orderLot, "max_lot_total": totalLot, "max_open_positions": positions})
+	writeJSON(w, 200, map[string]any{"configured": true, "login_status": loginStatus, "login_message": nullableString(loginMessage), "follower_symbol": symbol, "active": active, "status": status, "status_message": nullableString(statusMessage), "last_seen_at": nullableWIB(lastSeen, time.FixedZone("WIB", 7*60*60)), "mode_lot": mode, "ratio_lot": ratio, "lot_tetap": fixedLot, "max_lot_per_order": orderLot, "max_lot_total": totalLot, "max_open_positions": positions, "tp_pips": tpPips, "sl_pips": slPips})
 }
 
 func (api clientMT5API) setManagedCopyActive(w http.ResponseWriter, r *http.Request) {

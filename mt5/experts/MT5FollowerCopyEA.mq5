@@ -26,6 +26,8 @@ input double MasterBalance = 10000.0;
 input double MaxLotPerOrder = 100.0;
 input double MaxLotTotal = 100.0;
 input int MaxOpenPositions = 100;
+input double CustomTPPips = 0.0; // 0 = ikuti TP master; > 0 = atur TP follower dalam pips (otomatis 2/3/4/5 digit)
+input double CustomSLPips = 0.0; // 0 = ikuti SL master; > 0 = atur SL follower dalam pips (otomatis 2/3/4/5 digit)
 input bool ReverseDirection = false;
 
 CTrade g_trade;
@@ -1390,8 +1392,58 @@ void CloseMissingCopies(string &source_tickets[])
      }
   }
 
+double BrokerPipSize(const string symbol)
+  {
+   double point = SymbolInfoDouble(symbol, SYMBOL_POINT);
+   if(point <= 0.0)
+      return 0.0;
+   long digits = SymbolInfoInteger(symbol, SYMBOL_DIGITS);
+   string upper = symbol;
+   StringToUpper(upper);
+   bool is_gold = (StringFind(upper, "XAU") >= 0 || StringFind(upper, "GOLD") >= 0);
+   if(is_gold)
+     {
+      // Gold standard pip = 0.10 ($0.10):
+      //   2-digit broker (0.01): 10 * point = 0.10
+      //   3-digit broker (0.001): 100 * point = 0.10
+      if(digits == 3) return point * 100.0;
+      if(digits == 2) return point * 10.0;
+      if(digits == 1) return point;
+      return 0.10;
+     }
+   // Forex & other instruments:
+   //   5-digit (0.00001) & 3-digit JPY (0.001) -> 10 * point
+   //   4-digit (0.0001) & 2-digit JPY (0.01) -> 1 * point
+   if(digits == 5 || digits == 3)
+      return point * 10.0;
+   return point;
+  }
+
+void ApplyFollowerPipsSLTP(const string symbol, const string action, const double reference_price,
+                           double &sl, double &tp)
+  {
+   if(reference_price <= 0.0 || (CustomTPPips <= 0.0 && CustomSLPips <= 0.0))
+      return;
+   double pip = BrokerPipSize(symbol);
+   double point = SymbolInfoDouble(symbol, SYMBOL_POINT);
+   int digits = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
+   if(pip <= 0.0 || point <= 0.0)
+      return;
+   double min_dist = (double)SymbolInfoInteger(symbol, SYMBOL_TRADE_STOPS_LEVEL) * point + 5.0 * point;
+   if(CustomSLPips > 0.0)
+     {
+      double sl_dist = MathMax(CustomSLPips * pip, min_dist);
+      sl = NormalizeDouble(action == "BUY" ? reference_price - sl_dist : reference_price + sl_dist, digits);
+     }
+   if(CustomTPPips > 0.0)
+     {
+      double tp_dist = MathMax(CustomTPPips * pip, min_dist);
+      tp = NormalizeDouble(action == "BUY" ? reference_price + tp_dist : reference_price - tp_dist, digits);
+     }
+  }
+
 bool OpenCopy(const string source_ticket, const string symbol, const string action,
-              const double lots, const double sl, const double tp)
+              const double lots, const double sl_in, const double tp_in)
   {
    if(DryRun)
      {
@@ -1406,6 +1458,10 @@ bool OpenCopy(const string source_ticket, const string symbol, const string acti
      }
    MqlTick quote;
    if(!SymbolSelect(symbol, true) || !SymbolInfoTick(symbol, quote)) return false;
+   double sl = sl_in;
+   double tp = tp_in;
+   double ref_price = action == "BUY" ? quote.ask : quote.bid;
+   ApplyFollowerPipsSLTP(symbol, action, ref_price, sl, tp);
    g_trade.SetTypeFillingBySymbol(symbol);
    bool sent = action == "BUY"
                ? g_trade.Buy(lots, symbol, 0.0, sl, tp, Marker(source_ticket))
@@ -1477,12 +1533,16 @@ void ReconcileVolumeAndStops(const string source_ticket, const string symbol, co
      {
       ulong ticket = local_tickets[i];
       if(!PositionSelectByTicket(ticket)) continue;
+      double open_price = PositionGetDouble(POSITION_PRICE_OPEN);
+      double target_sl = sl;
+      double target_tp = tp;
+      ApplyFollowerPipsSLTP(symbol, action, open_price, target_sl, target_tp);
       double old_sl = PositionGetDouble(POSITION_SL);
       double old_tp = PositionGetDouble(POSITION_TP);
       double point = SymbolInfoDouble(symbol, SYMBOL_POINT);
-      bool sl_changed = MathAbs(old_sl - sl) > point * 0.5;
-      bool tp_changed = MathAbs(old_tp - tp) > point * 0.5;
-      if((sl_changed || tp_changed) && !g_trade.PositionModify(ticket, sl, tp))
+      bool sl_changed = MathAbs(old_sl - target_sl) > point * 0.5;
+      bool tp_changed = MathAbs(old_tp - target_tp) > point * 0.5;
+      if((sl_changed || tp_changed) && !g_trade.PositionModify(ticket, target_sl, target_tp))
          Print("[MT5FollowerCopyEA] stop update failed for Copy Trading position ", ticket, ": ", g_trade.ResultRetcodeDescription());
      }
 

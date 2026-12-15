@@ -63,6 +63,8 @@ type job struct {
 	MaxLotPerOrder    float64           `json:"max_lot_per_order"`
 	MaxLotTotal       float64           `json:"max_lot_total"`
 	MaxOpenPositions  int               `json:"max_open_positions"`
+	TPPips            float64           `json:"tp_pips"`
+	SLPips            float64           `json:"sl_pips"`
 	EAMode            string            `json:"ea_mode"`
 	CustomEAName      string            `json:"custom_ea_name"`
 	CustomEAUpdatedAt string            `json:"custom_ea_updated_at"`
@@ -1058,6 +1060,8 @@ func (w *worker) removeTerminalDir(name string) error {
 }
 
 func (w *worker) removeOrphan(id int64) error {
+	w.stopChild(id, false)
+	w.stopReporter(id)
 	_ = w.cleanupTerminalFolder(terminalDirName(id, true))
 	if err := w.cleanupTerminalFolder(fmt.Sprint(id)); err != nil {
 		return err
@@ -1070,6 +1074,14 @@ func (w *worker) removeOrphan(id int64) error {
 	} {
 		_ = os.Remove(filepath.Join(w.cfg.runtimeDir, item[0], item[1]))
 	}
+	if commonDir, err := mt5CommonFilesDir(); err == nil && commonDir != "" {
+		if matches, err := filepath.Glob(filepath.Join(commonDir, fmt.Sprintf("algentra-managed-%d.*", id))); err == nil {
+			for _, m := range matches {
+				_ = os.Remove(m)
+			}
+		}
+	}
+	log.Printf("terminal & seluruh file runtime akun %d berhasil dibersihkan", id)
 	return nil
 }
 

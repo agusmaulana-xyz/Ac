@@ -52,6 +52,8 @@ type ManagedCopy = {
   max_lot_per_order?: number | null;
   max_lot_total?: number | null;
   max_open_positions?: number | null;
+  tp_pips?: number | null;
+  sl_pips?: number | null;
 };
 
 type Account = {
@@ -581,8 +583,10 @@ function ManagedAccountCard({
       "max_lot_per_order",
       "max_lot_total",
       "max_open_positions",
+      "tp_pips",
+      "sl_pips",
     ]) {
-      data[key] = Number(data[key]) as unknown as FormDataEntryValue;
+      data[key] = (Number(data[key]) || 0) as unknown as FormDataEntryValue;
     }
     setSaveSettingsBusy(true);
     setOverlayDismissed(false);
@@ -984,6 +988,30 @@ function ManagedAccountCard({
             step="1"
             required
             defaultValue={profile.max_open_positions ?? 3}
+          />
+        </label>
+        <label hidden={isCustomMode}>
+          TP Pips (0 = ikuti Master)
+          <input
+            name="tp_pips"
+            type="number"
+            min="0"
+            max="100000"
+            step="1"
+            defaultValue={profile.tp_pips ?? 0}
+            placeholder="0 (otomatis 2/3 digit)"
+          />
+        </label>
+        <label hidden={isCustomMode}>
+          SL Pips (0 = ikuti Master)
+          <input
+            name="sl_pips"
+            type="number"
+            min="0"
+            max="100000"
+            step="1"
+            defaultValue={profile.sl_pips ?? 0}
+            placeholder="0 (otomatis 2/3 digit)"
           />
         </label>
         <div className="form-submit">

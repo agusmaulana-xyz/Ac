@@ -119,6 +119,7 @@ func NewHandler(pool *dbstore.Pool, cfg ServerConfig) http.Handler {
 	for _, prefix := range []string{"/api/admin", "/v1/admin"} {
 		mux.HandleFunc("GET "+prefix+"/copy-accounts", adminAccounts.list)
 		mux.HandleFunc("GET "+prefix+"/copy-accounts/{account_id}/details", adminAccounts.details)
+		mux.HandleFunc("DELETE "+prefix+"/copy-accounts/{account_id}", adminAccounts.deleteAccount)
 	}
 	payments := paymentAPI{pool: pool, pricing: cfg.Pricing, workerConfigured: cfg.WorkerAPIKey != "", bankName: cfg.PaymentBankName, paymentNumber: cfg.PaymentNumber, paymentName: cfg.PaymentName, qrisAvailable: cfg.AirPayConfigured, projectRoot: cfg.ProjectRoot, airPayAPIKey: cfg.AirPayAPIKey, airPayMerchantUID: cfg.AirPayMerchantUID}
 	if cfg.TelegramBotToken != "" && cfg.TelegramAdminChatID != "" {

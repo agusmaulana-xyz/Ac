@@ -900,7 +900,16 @@ double PipSize(const string symbol)
    if(point <= 0.0)
       return 0.0;
    long digits = SymbolInfoInteger(symbol, SYMBOL_DIGITS);
-   if(digits == 5 || digits == 3 || digits == 2)
+   string upper = symbol;
+   StringToUpper(upper);
+   if(StringFind(upper, "XAU") >= 0 || StringFind(upper, "GOLD") >= 0)
+     {
+      if(digits == 3) return point * 100.0;
+      if(digits == 2) return point * 10.0;
+      if(digits == 1) return point;
+      return 0.10;
+     }
+   if(digits == 5 || digits == 3)
       return point * 10.0;
    return point;
   }

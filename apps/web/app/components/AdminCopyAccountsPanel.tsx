@@ -20,9 +20,33 @@ export function AdminCopyAccountsPanel() {
   const router = useRouter();
   const [accounts, setAccounts] = useState<CopyAccount[]>([]);
   const [selected, setSelected] = useState<CopyAccount | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const closeRef = useRef<HTMLButtonElement>(null);
+
+  const handleDelete = async (account: CopyAccount) => {
+    const confirmed = window.confirm(
+      `Hapus akun MT5 "${account.label}" (${account.login} · ${account.server}) milik ${account.owner_email}?\n\nTerminal MT5 client ini akan langsung dihentikan dan seluruh folder terminalnya dibersihkan dari server.`
+    );
+    if (!confirmed) return;
+    setDeletingId(account.id);
+    setError("");
+    setNotice("");
+    try {
+      const resp = await apiRequest<{ message?: string }>(`admin/copy-accounts/${account.id}`, {
+        method: "DELETE",
+      });
+      setAccounts((current) => current.filter((item) => item.id !== account.id));
+      setSelected((current) => (current?.id === account.id ? null : current));
+      setNotice(resp.message || `Akun ${account.label} dihapus dan terminal client sedang dibersihkan.`);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Akun MT5 tidak dapat dihapus.");
+    } finally {
+      setDeletingId(null);
+    }
+  };
 
   useEffect(() => {
     let alive = true;
@@ -85,6 +109,11 @@ export function AdminCopyAccountsPanel() {
         )}
       </div>
 
+      {notice && (
+        <p className="status tone-pos" role="status">
+          {notice}
+        </p>
+      )}
       {error && (
         <p className="status tone-neg" role="alert">
           {error}
@@ -113,9 +142,20 @@ export function AdminCopyAccountsPanel() {
                     {account.login} · {account.server}
                   </td>
                   <td className="admin-accounts-action">
-                    <button type="button" className="secondary" onClick={() => setSelected(account)}>
-                      Detail
-                    </button>
+                    <div className="toolbar" style={{ margin: 0, justifyContent: "flex-end", flexWrap: "nowrap" }}>
+                      <button type="button" className="secondary" onClick={() => setSelected(account)}>
+                        Detail
+                      </button>
+                      <button
+                        type="button"
+                        className="danger"
+                        disabled={deletingId === account.id}
+                        aria-busy={deletingId === account.id}
+                        onClick={() => void handleDelete(account)}
+                      >
+                        {deletingId === account.id ? "Menghapus…" : "Hapus"}
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}

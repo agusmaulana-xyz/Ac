@@ -42,6 +42,8 @@ type copierJob struct {
 	MaxLotPerOrder    float64           `json:"max_lot_per_order"`
 	MaxLotTotal       float64           `json:"max_lot_total"`
 	MaxOpenPositions  int               `json:"max_open_positions"`
+	TPPips            float64           `json:"tp_pips"`
+	SLPips            float64           `json:"sl_pips"`
 	EAMode            string            `json:"ea_mode"`
 	CustomEAName      string            `json:"custom_ea_name"`
 	CustomEAUpdatedAt string            `json:"custom_ea_updated_at"`
@@ -403,7 +405,7 @@ func (api copierAPI) jobs(w http.ResponseWriter, r *http.Request) {
 	rows, err := api.pool.Query(ctx, `
 		SELECT a.id, a.label, a.login, a.server, p.password_ciphertext, p.follower_symbol,
 		       p.mode_lot, p.ratio_lot, p.lot_tetap, p.max_lot_per_order, p.max_lot_total,
-	       p.max_open_positions, COALESCE(a.ea_mode, 'SERVER'), COALESCE(a.custom_ea_name, ''),
+	       p.max_open_positions, COALESCE(p.tp_pips, 0), COALESCE(p.sl_pips, 0), COALESCE(a.ea_mode, 'SERVER'), COALESCE(a.custom_ea_name, ''),
 	       COALESCE(a.custom_ea_updated_at, ''), a.custom_ea_params, a.custom_ea_paused, a.custom_ea_inputs,
 	       COALESCE(a.custom_ea_symbol, ''), CASE WHEN a.broker_symbols IS NOT NULL AND length(a.broker_symbols) > 2 THEN 1 ELSE 0 END
 		FROM managed_copy_profiles AS p
@@ -424,7 +426,7 @@ func (api copierAPI) jobs(w http.ResponseWriter, r *http.Request) {
 		var symbolsKnownInt int
 		if err := rows.Scan(&job.AccountID, &job.Label, &job.Login, &job.Server, &ciphertext,
 			&job.FollowerSymbol, &job.ModeLot, &job.RatioLot, &job.FixedLot, &job.MaxLotPerOrder,
-			&job.MaxLotTotal, &job.MaxOpenPositions, &job.EAMode, &job.CustomEAName, &job.CustomEAUpdatedAt, &rawParams, &job.CustomEAPaused, &rawInputs,
+			&job.MaxLotTotal, &job.MaxOpenPositions, &job.TPPips, &job.SLPips, &job.EAMode, &job.CustomEAName, &job.CustomEAUpdatedAt, &rawParams, &job.CustomEAPaused, &rawInputs,
 			&job.CustomEASymbol, &symbolsKnownInt); err != nil {
 			rows.Close()
 			writeError(w, http.StatusServiceUnavailable, "Worker gagal membaca job")

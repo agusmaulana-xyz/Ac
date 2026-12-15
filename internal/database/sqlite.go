@@ -168,6 +168,11 @@ func ensureSchema(ctx context.Context, filename string) error {
 	if _, err := db.ExecContext(ctx, `ALTER TABLE mt5_accounts ADD COLUMN initial_balance FLOAT`); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column name") {
 		return fmt.Errorf("migrasi kolom mt5_accounts.initial_balance: %w", err)
 	}
+	for _, col := range []string{"tp_pips", "sl_pips"} {
+		if _, err := db.ExecContext(ctx, `ALTER TABLE managed_copy_profiles ADD COLUMN `+col+` FLOAT NOT NULL DEFAULT 0`); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column name") {
+			return fmt.Errorf("migrasi kolom managed_copy_profiles.%s: %w", col, err)
+		}
+	}
 	if _, err := db.ExecContext(ctx, `
 		CREATE TABLE IF NOT EXISTS redeem_codes (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
